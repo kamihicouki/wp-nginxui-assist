@@ -1,0 +1,12 @@
+{
+  "port": 9081,
+  "api": "http://127.0.0.1:9000/api",
+  "token": "",
+  "site": "example",
+  "mode": "proxy",
+  "journal": "/var/lib/wpctl/example.json",
+  "probe": "/usr/local/libexec/wpctl-check",
+  "purge": "/usr/local/libexec/wpctl-purge",
+  "server_admin": false,
+  "keys": {}
+}

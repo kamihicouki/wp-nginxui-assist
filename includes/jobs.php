@@ -1,0 +1,137 @@
+<?php
+namespace WPCTL;
+defined('ABSPATH') || exit;
+
+function install() {
+    global $wpdb;
+    require_once ABSPATH.'wp-admin/includes/upgrade.php';
+    dbDelta("CREATE TABLE {$wpdb->prefix}wpctl_jobs (
+        id char(64) NOT NULL,
+        generation char(36) NOT NULL,
+        path text NOT NULL,
+        phase varchar(10) NOT NULL,
+        priority int NOT NULL,
+        due bigint NOT NULL,
+        attempts int NOT NULL DEFAULT 0,
+        owner bigint NOT NULL DEFAULT 0,
+        PRIMARY KEY  (id),
+        KEY due (due)
+    ) ".$wpdb->get_charset_collate().";");
+}
+register_activation_hook(dirname(__DIR__).'/wp-nginxui-ctl.php', __NAMESPACE__.'\\install');
+
+function schedule($due) {
+    $existing = wp_next_scheduled('wpctl_tick');
+    if ($existing && $existing <= $due) return;
+    if ($existing) wp_unschedule_event($existing,'wpctl_tick');
+    wp_schedule_single_event($due,'wpctl_tick');
+}
+
+function enqueue($paths, $owner = 0) {
+    global $wpdb;
+    foreach ($paths as $path=>$job) {
+        ensure(valid_path($path));
+        $saved = $wpdb->replace($wpdb->prefix.'wpctl_jobs',[
+            'id'=>hash('sha256',$path),'generation'=>wp_generate_uuid4(),'path'=>$path,
+            'phase'=>$job['action'],'priority'=>$job['priority'],'due'=>time(),'owner'=>$owner,
+        ]);
+        if (!$saved) update_option('wpctl_queue_error',time(),false);
+    }
+    if ($paths) schedule(time());
+}
+
+function register_events() {
+    if (!config()['enabled'] || empty(sites()['local']['keys']['purge'])) return;
+    $before = [];
+    $capture = function($id) use (&$before) {
+        $before[$id] = plan($id,'post',config());
+    };
+    add_action('pre_post_update',$capture);
+    add_action('before_delete_post',$capture);
+    $flush = function($id) use (&$before) {
+        $new = plan($id,'post',config());
+        foreach (($before[$id] ?? []) as $path=>$rule) {
+            if (!isset($new[$path])) $new[$path] = ['priority'=>$rule['priority'],'action'=>'purge'];
+        }
+        unset($before[$id]);
+        enqueue($new);
+    };
+    add_action('wp_after_insert_post',$flush,99);
+    add_action('deleted_post',$flush,99);
+    foreach (events() as $event) {
+        if ($event === 'post') continue;
+        add_action($event,function($id) use ($event) {
+            if (is_numeric($id) && $id > 0) enqueue(plan((int)$id,$event,config()));
+        },99);
+    }
+}
+
+function warm($path) {
+    ensure(valid_path($path));
+    $home = wp_parse_url(home_url());
+    $url = $home['scheme'].'://'.$home['host'].(isset($home['port']) ? ':'.$home['port'] : '').$path;
+    $response = wp_safe_remote_get($url,['redirection'=>0,'timeout'=>10,'limit_response_size'=>4194304,'cookies'=>[]]);
+    ensure(wp_remote_retrieve_response_code($response) === 200);
+}
+
+// 同じURLの更新が処理中に到着しても、新しい世代を削除しない。
+function tick() {
+    global $wpdb;
+    $table = $wpdb->prefix.'wpctl_jobs';
+    $lock = 'wpctl_'.md5(DB_NAME.$table);
+    if (!$wpdb->get_var($wpdb->prepare('SELECT GET_LOCK(%s,0)',$lock))) {
+        schedule(time()+30);
+        return;
+    }
+    try {
+        schedule(time()+180);
+        $jobs = $wpdb->get_results($wpdb->prepare("SELECT * FROM $table WHERE due <= %d AND attempts < 5 ORDER BY priority DESC,due,id LIMIT 10",time()));
+        foreach ($jobs as $j) {
+            $where = ['id'=>$j->id,'generation'=>$j->generation];
+            if ($j->owner ? !user_can((int)$j->owner,'wpctl_local_purge') : !config()['enabled']) {
+                $wpdb->delete($table,$where);
+                continue;
+            }
+            try {
+                if ($j->phase === 'warm') {
+                    if (can_warm($j->path,config())) warm($j->path);
+                } else {
+                    $response = call_agent('local','purge',['path'=>$j->path]);
+                    ensure(($response['status'] ?? '') === 'purged');
+                    if ($j->phase !== 'purge') {
+                        $wpdb->update($table,['phase'=>'warm','due'=>time()+($j->phase === 'later' ? 300 : 0),'attempts'=>0],$where);
+                        continue;
+                    }
+                }
+                $wpdb->delete($table,$where);
+            } catch (\Throwable $e) {
+                $wpdb->update($table,['attempts'=>$j->attempts+1,'due'=>time()+30*(2**$j->attempts)],$where);
+            }
+        }
+        $due = $wpdb->get_var("SELECT MIN(due) FROM $table WHERE attempts < 5");
+        if ($due) schedule(max(time()+1,(int)$due));
+        else wp_clear_scheduled_hook('wpctl_tick');
+    } finally {
+        $wpdb->get_var($wpdb->prepare('SELECT RELEASE_LOCK(%s)',$lock));
+    }
+}
+
+function batch() {
+    global $wpdb;
+    $state = get_option('wpctl_batch_state');
+    if (!$state || !user_can($state['owner'],'wpctl_local_purge') || !config()['warm']) return;
+    $ids = $wpdb->get_col($wpdb->prepare("SELECT ID FROM $wpdb->posts WHERE ID > %d AND post_status='publish' ORDER BY ID LIMIT 50",$state['after']));
+    $paths = [];
+    foreach ($ids as $id) {
+        foreach (plan($id,'post',config()) as $path=>$job) {
+            if (!isset($paths[$path]) || $job['priority'] > $paths[$path]['priority']) $paths[$path] = $job;
+        }
+    }
+    enqueue($paths,$state['owner']);
+    if (count($ids) === 50) {
+        $state['after'] = (int)end($ids);
+        update_option('wpctl_batch_state',$state,false);
+        wp_schedule_single_event(time()+60,'wpctl_batch');
+    } else delete_option('wpctl_batch_state');
+}
+add_action('wpctl_batch',__NAMESPACE__.'\\batch');
