@@ -26,6 +26,8 @@ class NginxTest(unittest.TestCase):
             (root / "fast.conf").write_text(render(dict(mode="fastcgi", minutes=1)))
             (root / "nginx.conf").write_text(f"""
 daemon off;
+pid logs/nginx.pid;
+error_log logs/error.log;
 events {{}}
 http {{
   access_log off;
@@ -48,7 +50,7 @@ http {{
   }}
 }}
 """)
-            args = [os.environ["TEST_NGINX"], "-p", tmp + "/", "-c", "nginx.conf"]
+            args = [os.environ["TEST_NGINX"], "-p", tmp + "/", "-c", "nginx.conf", "-e", "stderr"]
             subprocess.run(args + ["-t"], check=True)
             proc = subprocess.Popen(args)
             try:
