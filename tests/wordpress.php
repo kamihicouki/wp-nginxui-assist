@@ -1,0 +1,49 @@
+<?php
+// 隔離したテスト用 WordPress で wp eval-file を使って実行。
+if (!defined('WP_CLI') || home_url() !== 'https://example.test') exit(1);
+function check_ctl($ok, $name) {
+    if (!$ok) throw new RuntimeException($name);
+    echo "PASS $name\n";
+}
+global $wpdb;
+$wpdb->query("TRUNCATE TABLE {$wpdb->prefix}wpctl_jobs");
+define('WPCTL_SITES',['local'=>['endpoint'=>'https://example.org','keys'=>['purge'=>str_repeat('a',32)]],'other'=>[]]);
+wp_set_current_user(1);
+$user=wp_get_current_user();
+$user->add_cap('wpctl_local_purge');
+$user->add_cap('wpctl_local_rules');
+check_ctl(WPCTL\permitted('local','purge') && !WPCTL\permitted('other','purge') && !WPCTL\permitted('local','apply'),'permissions');
+$c=WPCTL\defaults();
+$c['enabled']=true;
+$c['rules'][]=['type'=>'post','event'=>'post','targets'=>['home','/checkout/'],'priority'=>99,'action'=>'later'];
+check_ctl(WPCTL\parse_config($c+['secret'=>'discard'])==$c,'roundtrip');
+foreach (['https://evil.test/','//evil.test/','/../','/%2e%2e/'] as $bad) check_ctl(!WPCTL\valid_path($bad),'unsafe path');
+WPCTL\execute('local','draft',['config'=>json_encode($c)]);
+$d=get_transient('wpctl_draft_1');
+WPCTL\execute('local','save',['key'=>$d['key']]);
+check_ctl(WPCTL\config()==$c,'import');
+WPCTL\register_events();
+$id=wp_insert_post(['post_title'=>'Test','post_name'=>'one','post_type'=>'post','post_status'=>'publish']);
+$p=WPCTL\plan($id,'post',$c);
+check_ctl($p['/']['action']==='later' && $p['/checkout/']['action']==='purge','priority and exclusions');
+wp_update_post(['ID'=>$id,'post_name'=>'two']);
+wp_update_post(['ID'=>$id,'post_title'=>'Changed']);
+$rows=$wpdb->get_results("SELECT path, phase FROM {$wpdb->prefix}wpctl_jobs",OBJECT_K);
+check_ctl($rows['/one/']->phase==='purge' && $rows['/two/']->phase==='now','old URL');
+check_ctl(count($rows)===count($p)+1,'dedupe');
+add_filter('pre_http_request',function($prev,$args,$url){
+    return ['response'=>['code'=>200,'message'=>'OK'],'headers'=>[],'body'=>'{"status":"purged"}','cookies'=>[]];
+},10,3);
+WPCTL\tick();
+check_ctl($wpdb->get_var("SELECT phase FROM {$wpdb->prefix}wpctl_jobs WHERE path='/two/'")==='warm','purge before warm');
+WPCTL\tick();
+check_ctl((int)$wpdb->get_var("SELECT COUNT(*) FROM {$wpdb->prefix}wpctl_jobs")===1,'deferred warm');
+wp_update_post(['ID'=>$id,'post_status'=>'draft']);
+check_ctl($wpdb->get_var("SELECT phase FROM {$wpdb->prefix}wpctl_jobs WHERE path='/two/'")==='purge','unpublish');
+wp_delete_post($id,true);
+delete_option('wpctl_config');
+wp_clear_scheduled_hook('wpctl_tick');
+ob_start();
+WPCTL\screen();
+$html=ob_get_clean();
+check_ctl(strpos($html,'ルール変更を確認')!==false && strpos($html,'この変更を検証')===false,'capability-filtered screen');

@@ -1,0 +1,256 @@
+<?php
+namespace WPCTL;
+defined('ABSPATH') || exit;
+
+function resources() {
+    return ['sites'=>'サイト','certificates'=>'証明書','logs'=>'ログ一覧','upstreams'=>'上流サーバー','nodes'=>'ノード'];
+}
+
+function permitted($site, $op) {
+    if (isset(resources()[$op])) return !empty(sites()[$site]['keys'][$op]) && allowed($site,$op);
+    if (in_array($op,['draft','save','test','export','purge','batch','retry'],true) && $site !== 'local') return false;
+    if (in_array($op,['status','preview','apply','purge','purge_all'],true) && empty(sites()[$site]['keys'][$op])) return false;
+    if ($op === 'open' && empty(sites()[$site]['links'])) return false;
+    $caps = ['draft'=>'rules','save'=>'rules','test'=>'rules','export'=>'rules','status'=>'view',
+        'preview'=>'config','apply'=>'config','purge'=>'purge','batch'=>'purge','retry'=>'purge',
+        'purge_all'=>'purge_all','open'=>'open'];
+    return isset($caps[$op]) && allowed($site,$caps[$op]);
+}
+
+function menu() {
+    foreach (sites() as $id=>$cfg) {
+        foreach (array_merge(['status','draft','preview','purge','purge_all','open'],array_keys(resources())) as $op) {
+            if (permitted($id,$op)) {
+                add_menu_page('Nginx UI','Nginx UI','read','wpctl',__NAMESPACE__.'\\screen','dashicons-admin-network');
+                return;
+            }
+        }
+    }
+}
+
+function form($site,$op) {
+    echo '<form method="post" action="'.esc_url(admin_url('admin-post.php')).'">';
+    foreach (['action'=>'wpctl','site'=>$site,'op'=>$op] as $k=>$v)
+        echo '<input type="hidden" name="'.$k.'" value="'.esc_attr($v).'">';
+    wp_nonce_field('wpctl_'.$site.'_'.$op);
+}
+function button($label) {
+    submit_button($label,'secondary','submit',false);
+    echo '</form>';
+}
+
+function screen() {
+    global $wpdb;
+    echo '<div class="wrap"><h1>Nginx UI</h1>';
+    $msg = get_transient('wpctl_result_'.get_current_user_id());
+    if ($msg) {
+        delete_transient('wpctl_result_'.get_current_user_id());
+        if (permitted($msg[0],$msg[1])) echo '<pre style="white-space:pre-wrap">'.esc_html($msg[2]).'</pre>';
+    }
+    foreach (sites() as $id=>$cfg) {
+        $ops = array_filter(array_merge(['status','preview','open','draft','purge','purge_all'],array_keys(resources())),function($op) use ($id){return permitted($id,$op);});
+        if (!$ops) continue;
+        echo '<hr><h2>'.esc_html($id).'</h2>';
+        if (permitted($id,'open')) {
+            foreach (($cfg['links'] ?? []) as $label=>$url) {
+                if (wp_parse_url($url,PHP_URL_SCHEME)==='https')
+                    echo '<p><a href="'.esc_url($url).'" target="_blank" rel="noopener noreferrer">'.esc_html($label).' ↗</a></p>';
+            }
+        }
+        foreach (resources() as $op=>$label) {
+            if (permitted($id,$op)) { form($id,$op); button($label); }
+        }
+        if (permitted($id,'status')) {
+            form($id,'status'); button('接続・設定状態を確認');
+        }
+        if (permitted($id,'preview')) {
+            $p = config()['policy'];
+            echo '<h3>キャッシュ設定</h3>';
+            form($id,'preview');
+            echo '<select name="mode">';
+            foreach (['proxy','fastcgi'] as $mode) echo '<option '.selected($mode,$p['mode'],false).'>'.$mode.'</option>';
+            echo '</select> <input type="number" name="minutes" min="1" max="1440" value="'.(int)$p['minutes'].'"> 分　除外パス（1行ずつ）<br><textarea name="exclude">'.esc_textarea(implode("\n",$p['exclude'])).'</textarea> ';
+            button('変更前と変更後を確認');
+            $draft = get_transient('wpctl_preview_'.$id.'_'.get_current_user_id());
+            if ($draft) {
+                echo '<pre>'.esc_html($draft['diff']).'</pre>';
+                form($id,'apply');
+                echo '<input type="hidden" name="key" value="'.esc_attr($draft['key']).'">';
+                button('この変更を検証して反映');
+            }
+        }
+        if (permitted($id,'draft')) {
+            echo '<h3>ルールとテンプレート</h3><p>優先度は大きい値を優先。同順位は先頭を優先。now は即時、later は5分後、purge は削除のみです。設定反映は上の変更確認から行います。</p>';
+            if (empty($cfg['keys']['purge'])) echo '<p>接続前のためルールの編集・試算のみ利用できます。自動更新は停止中です。</p>';
+            editor($id);
+            form($id,'export'); button('JSON をエクスポート');
+            form($id,'draft');
+            echo '<textarea class="large-text code" rows="16" name="config">'.esc_textarea(pretty(config())).'</textarea>';
+            button('編集・インポート内容を確認');
+            $draft = get_transient('wpctl_draft_'.get_current_user_id());
+            if ($draft) {
+                echo '<h4>変更後のルール</h4><pre>'.esc_html(pretty($draft['config'])).'</pre>';
+                form($id,'save');
+                echo '<input type="hidden" name="key" value="'.esc_attr($draft['key']).'">';
+                button('ルールを保存');
+            }
+            form($id,'test');
+            echo '<input type="number" required name="post_id" min="1" placeholder="投稿 ID"> <select name="event">';
+            foreach(events() as $event) echo '<option>'.esc_html($event).'</option>';
+            echo '</select> ';
+            button('対象を試算');
+        }
+        if (permitted($id,'purge')) {
+            echo '<h3>キャッシュ更新</h3>';
+            form($id,'purge');
+            echo '<input type="text" name="path" value="/"> <label><input type="checkbox" name="warm">削除後に再生成</label> ';
+            button('キューに追加');
+            if (config()['warm']) {
+                form($id,'batch');
+                echo '<label><input type="checkbox" required name="confirm"> 全公開投稿をルールに従って更新する</label> ';
+                button('一括再生成');
+            }
+            if (get_option('wpctl_queue_error')) echo '<p>キューへの書き込み失敗を検出しました。</p>';
+            $table = $wpdb->prefix.'wpctl_jobs';
+            echo '<p>待機 '.(int)$wpdb->get_var("SELECT COUNT(*) FROM $table WHERE attempts < 5").' ／ 失敗 '.(int)$wpdb->get_var("SELECT COUNT(*) FROM $table WHERE attempts >= 5").'</p>';
+            form($id,'retry'); button('失敗分を再試行');
+        }
+        if (permitted($id,'purge_all')) {
+            form($id,'purge_all');
+            echo '<label><input type="checkbox" name="confirm" required> このサイトの全キャッシュを削除する</label> ';
+            button('全削除');
+        }
+    }
+    echo '</div>';
+}
+
+function pretty($data) {
+    return wp_json_encode($data, JSON_PRETTY_PRINT|JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE);
+}
+
+function execute($site,$op,$data) {
+    global $wpdb;
+    $uid = get_current_user_id();
+    $draft_key = 'wpctl_draft_'.$uid;
+    $preview_key = 'wpctl_preview_'.$site.'_'.$uid;
+    if (isset(resources()[$op])) return call_agent($site,$op);
+    switch ($op) {
+        case 'export':
+            nocache_headers();
+            header('Content-Type: application/json');
+            header('Content-Disposition: attachment; filename="wp-nginxui-ctl.json"');
+            echo pretty(config());
+            exit;
+        case 'draft':
+            if (isset($data['editor'])) $data['config'] = pretty(from_editor($data));
+            ensure(strlen($data['config']) <= 65536);
+            $config = parse_config(json_decode($data['config'],true));
+            delete_transient($draft_key);
+            if ($missing = missing($config)) return ['不足している依存項目'=>$missing];
+            set_transient($draft_key,['key'=>wp_generate_uuid4(),'config'=>$config,'old'=>config()],600);
+            return '内容を確認して保存してください。';
+        case 'save':
+            $draft = get_transient($draft_key);
+            ensure($draft && $draft['key'] === $data['key'] && $draft['old'] === config() && !missing($draft['config']));
+            update_option('wpctl_config',$draft['config'],false);
+            ensure(config() === $draft['config']);
+            delete_transient($draft_key);
+            return '保存しました。Nginx 設定はまだ変更していません。';
+        case 'test':
+            ensure(current_user_can('read_post',(int)$data['post_id']));
+            return plan((int)$data['post_id'],$data['event'],config());
+        case 'batch':
+            ensure(permitted($site,'purge') && isset($data['confirm']) && config()['warm']);
+            ensure(!wp_next_scheduled('wpctl_batch'));
+            update_option('wpctl_batch_state',['owner'=>$uid,'after'=>0],false);
+            wp_schedule_single_event(time(),'wpctl_batch');
+            return '公開コンテンツの再生成を予約しました。';
+        case 'retry':
+            $wpdb->query("UPDATE {$wpdb->prefix}wpctl_jobs SET attempts=0 WHERE attempts >= 5");
+            schedule(time());
+            return '再試行を予約しました。';
+        case 'purge':
+            ensure(valid_path($data['path']));
+            if (isset($data['warm'])) ensure(can_warm($data['path'],config()));
+            enqueue([$data['path']=>['priority'=>999,'action'=>isset($data['warm']) ? 'now' : 'purge']],$uid);
+            return 'キューに追加しました。';
+        case 'purge_all':
+            ensure(isset($data['confirm']));
+            return call_agent($site,$op);
+        case 'preview':
+            delete_transient($preview_key);
+            $p = ['mode'=>$data['mode'],'minutes'=>(int)$data['minutes'],
+                'exclude'=>preg_split('/\s+/',trim($data['exclude']),-1,PREG_SPLIT_NO_EMPTY)];
+            $result = call_agent($site,$op,$p);
+            ensure(isset($result['revision'],$result['before'],$result['after']));
+            $p['revision'] = $result['revision'];
+            set_transient($preview_key,['key'=>wp_generate_uuid4(),'policy'=>$p,
+                'diff'=>"変更前\n".$result['before']."\n変更後\n".$result['after']],600);
+            return '対象サイトと差分を確認してください。';
+        case 'apply':
+            $draft = get_transient($preview_key);
+            ensure($draft && $draft['key'] === $data['key']);
+            delete_transient($preview_key);
+            return call_agent($site,$op,$draft['policy']);
+        case 'status':
+            return call_agent($site,$op);
+    }
+    throw new \InvalidArgumentException();
+}
+
+function submit() {
+    $data = wp_unslash($_POST);
+    $site = sanitize_key($data['site'] ?? '');
+    $op = sanitize_key($data['op'] ?? '');
+    if (!permitted($site,$op)) wp_die('Forbidden','',['response'=>403]);
+    check_admin_referer('wpctl_'.$site.'_'.$op);
+    try {
+        $result = execute($site,$op,$data);
+    } catch (\Throwable $e) {
+        $result = '入力、接続、権限、最新状態を確認してください。反映結果が不明な場合は状態確認を行ってください。';
+    }
+    set_transient('wpctl_result_'.get_current_user_id(),[$site,$op,is_string($result) ? $result : pretty($result)],120);
+    wp_safe_redirect(admin_url('admin.php?page=wpctl'));
+    exit;
+}
+
+function editor($site) {
+    $c = config();
+    form($site,'draft');
+    echo '<input type="hidden" name="editor" value="1">';
+    foreach (['enabled'=>'自動削除','warm'=>'事前生成'] as $key=>$label)
+        echo '<label><input type="checkbox" name="'.$key.'" '.checked(true,$c[$key],false).'>'.$label.'</label> ';
+    echo '<p>対象は self（詳細）、home（トップ）、parent（親）、tax:category（分類）、related:名前、/固定パス/ をカンマ区切りで指定。投稿タイプを空にすると行を削除します。</p>';
+    echo '<table class="widefat striped"><thead><tr><th>イベント</th><th>投稿タイプ</th><th>対象</th><th>優先度</th><th>処理</th></tr></thead><tbody>';
+    $c['rules'][] = ['type'=>'','event'=>'post','targets'=>['self'],'priority'=>50,'action'=>'now'];
+    foreach ($c['rules'] as $i=>$r) {
+        $name='rule['.$i.']';
+        echo '<tr><td><select name="'.$name.'[event]">';
+        foreach(array_unique(array_merge(events(),[$r['event']])) as $event)
+            echo '<option '.selected($event,$r['event'],false).'>'.esc_html($event).'</option>';
+        echo '</select></td>';
+        foreach (['type'=>$r['type'],'targets'=>implode(',',$r['targets']),'priority'=>$r['priority']] as $key=>$v)
+            echo '<td><input class="widefat" name="'.$name.'['.$key.']" value="'.esc_attr($v).'"></td>';
+        echo '<td><select name="'.$name.'[action]">';
+        foreach (['now'=>'即時','later'=>'遅延','purge'=>'削除のみ'] as $v=>$label)
+            echo '<option value="'.$v.'" '.selected($v,$r['action'],false).'>'.$label.'</option>';
+        echo '</select></td></tr>';
+    }
+    echo '</tbody></table>';
+    button('ルール変更を確認');
+}
+
+function from_editor($data) {
+    $c=config();
+    $c['enabled']=isset($data['enabled']);
+    $c['warm']=isset($data['warm']);
+    $c['rules']=[];
+    foreach ($data['rule'] as $r) {
+        if (trim($r['type'])==='') continue;
+        ensure(ctype_digit($r['priority']));
+        $r['priority']=(int)$r['priority'];
+        $r['targets']=array_map('trim',explode(',',$r['targets']));
+        $c['rules'][]=$r;
+    }
+    return $c;
+}
