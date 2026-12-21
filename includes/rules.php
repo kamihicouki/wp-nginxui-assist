@@ -5,7 +5,7 @@ defined('ABSPATH') || exit;
 function defaults() {
     return [
         'version' => 1,
-        'policy' => ['mode'=>'proxy', 'minutes'=>10, 'exclude'=>[]],
+        'policy' => ['mode'=>'proxy', 'minutes'=>10, 'exclude'=>['/contact','/inquiry','/application']],
         'enabled' => false,
         'warm' => true,
         'rules' => [

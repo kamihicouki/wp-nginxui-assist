@@ -10,3 +10,32 @@ jobs:
       - run: find . -name '*.php' -exec php -l {} \; | tee /tmp/lint; ! grep -E 'Errors parsing|Parse error' /tmp/lint
       - run: sudo apt-get update -qq && sudo apt-get install -y nginx
       - run: TEST_NGINX=/usr/sbin/nginx python3 -m unittest discover -s tests
+  wordpress:
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_DATABASE: wordpress
+          MYSQL_ALLOW_EMPTY_PASSWORD: 'yes'
+          MYSQL_ROOT_HOST: '%'
+        ports:
+          - 3306:3306
+        options: --health-cmd="mysqladmin ping" --health-interval=5s --health-timeout=3s --health-retries=20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+          tools: wp-cli
+          extensions: mysqli
+      - run: |
+          mkdir "$RUNNER_TEMP/wordpress"
+          cd "$RUNNER_TEMP/wordpress"
+          wp core download
+          wp config create --dbname=wordpress --dbuser=root --dbhost=127.0.0.1 --dbpass=''
+          wp core install --url=https://example.test --title=Test --admin_user=test --admin_password="$(openssl rand -hex 16)" --admin_email=test@example.test --skip-email
+          wp rewrite structure '/%postname%/'
+          ln -s "$GITHUB_WORKSPACE" wp-content/plugins/wp-nginxui-ctl
+          wp plugin activate wp-nginxui-ctl
+          wp eval-file "$GITHUB_WORKSPACE/tests/wordpress.php"

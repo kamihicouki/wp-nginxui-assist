@@ -9,3 +9,11 @@ Experimental Python 3.10+ service. Use a dedicated, unprivileged account per sit
 5. Verify status, preview and apply in staging. The agent calls GET /api/config?path=... and POST /api/config. Nginx UI must validate and reload on save. Check version compatibility before use. Each successful HTTP probe is only as strong as the operator-supplied checks. A runtime rollback cannot undo certificate revocation.
 
 日本語版の要点。サイトごとに専用ユーザーで実行し、設定は公開ディレクトリの外に置きます。操作別の鍵と Nginx UI トークンを分離します。専用の設定断片をキャッシュ対象の location 内で読み込みます。既存の除外条件は維持してください。環境に応じて正常性の検査用コマンドと削除用コマンドを用意し、成功時のみ終了コード 0 を返します。再起動時に未完了の変更を復旧するため、プロセス監視が必要です。保存時の検証・再読み込みに対応する Nginx UI を使用してください。
+
+## Optional mounted configuration
+
+For installations where service tokens cannot save files through the config API, set `managed_directory` to an absolute directory containing the existing `<site>.conf` file. Mount only a dedicated directory writable by this site's agent. The Nginx UI config API must read the same file under `wpctl/<site>.conf`. Use a shared file owner and verify Nginx can read replacements. This mode performs atomic replacement, API readback, then POST nginx/test and nginx/reload, requiring level -1 for both. Verify those response conventions on your version before enabling it. The agent repeats both steps on rollback. A reload affects the entire Nginx instance.
+
+Set `"mandatory_exclude": ["/contact", "/application"]` to preserve required path prefixes in previews and applies. Mirror them in WordPress to suppress warming. Upgrade the agent and plugin together for proposal digest checks. Existing integrations without the digest still use revision checks.
+
+設定保存 API を使用できない環境では、専用ディレクトリを managed_directory で明示した場合だけファイルを直接置換します。検証と再読み込みには Nginx UI を使います。設定の共有範囲、ファイル所有者、読み取り権限を開発環境で確認してください。再読み込みはサーバー全体に影響します。

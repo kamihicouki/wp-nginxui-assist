@@ -6,7 +6,7 @@ import socket
 import time
 from pathlib import Path
 from urllib.request import urlopen, Request
-from agent.control import render
+from agent.control import Site, render, revision
 
 
 def port():
@@ -22,7 +22,7 @@ class NginxTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "logs").mkdir()
-            (root / "proxy.conf").write_text(render(dict(mode="proxy", minutes=1, exclude=["/special"])))
+            (root / "proxy.conf").write_text(render(dict(mode="proxy", minutes=1, exclude=["/special","/inquiry","/application"])))
             (root / "fast.conf").write_text(render(dict(mode="fastcgi", minutes=1)))
             (root / "nginx.conf").write_text(f"""
 daemon off;
@@ -68,8 +68,41 @@ http {{
                 self.assertEqual(read("/news"),"HIT")
                 self.assertEqual(read("/news",Cookie="wordpress_logged_in_1=x"),"BYPASS")
                 self.assertEqual(read("/news",Authorization="Bearer demo"),"BYPASS")
-                for path in ["/special","/wp-admin/","/news?preview=1","/checkout/"]:
+                for path in ["/special","/inquiry/","/application/step","/wp-json/contact-form-7/v1/","/sub/wp-admin/admin-ajax.php","/wp-admin/","/news?preview=1","/checkout/"]:
                     self.assertEqual(read(path),"BYPASS")
+                for path in ("/wp-json/contact-form-7/v1/contact-forms/1/feedback", "/news"):
+                    with urlopen(Request(f"http://127.0.0.1:{proxy}"+path,data=b"test"),timeout=3) as response:
+                        self.assertNotEqual(response.headers["X-Cache"], "HIT")
+                self.assertEqual(read("/news"),"HIT")
+                # API の呼び出しだけを置換し、実プロセスで検証・再読込と復旧を確認する。
+                site = Site(dict(site="proxy", mode="proxy", api="http://localhost/api",
+                                 managed_directory=tmp, journal=str(root / "journal")))
+                config = root / "proxy.conf"
+                old = config.read_text()
+                def api(route, data=None):
+                    if route.startswith("config?"):
+                        return {"content": config.read_text()}
+                    command = {"nginx/test": ["-t"], "nginx/reload": ["-s", "reload"]}[route]
+                    subprocess.run(args + command, check=True)
+                    return {"level": -1}
+                site.api = api
+                observed = []
+                def probe():
+                    updated = config.read_text() != old
+                    expected = "BYPASS" if updated else "HIT"
+                    for _ in range(100):
+                        if read("/news") == expected:
+                            observed.append(expected)
+                            # 新設定で別の健全性条件を満たせない状況を再現する。
+                            return not updated
+                        time.sleep(.03)
+                    return False
+                site.healthy = probe
+                policy = dict(mode="proxy", minutes=1, exclude=["/news"], revision=revision(old))
+                self.assertEqual(site.run("apply", policy)["status"], "rolled_back")
+                self.assertEqual(observed, ["HIT", "BYPASS", "HIT"])
+                self.assertEqual(config.read_text(), old)
+                self.assertFalse(site.backup.exists())
             finally:
                 proc.terminate()
                 proc.wait(timeout=5)
