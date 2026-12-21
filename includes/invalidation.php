@@ -25,6 +25,7 @@ function verify_purge($c,$path,$key) {
     ensure(cache_request($path)==='HIT');
     cache_request($path,$key);
     ensure(cache_request($path)==='MISS' && cache_request($path)==='HIT');
+    ensure(binding(saved_connection())===binding($c));
     $c['purge_key']=$key;
     ensure(update_option('wpctl_direct',seal($c),false));
     return '個別削除後の MISS と再生成後の HIT を確認しました。';

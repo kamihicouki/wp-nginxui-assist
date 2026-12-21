@@ -3,7 +3,7 @@ if (!defined('WP_CLI') || home_url()!=='https://example.test') exit(1);
 wp_set_current_user(1);
 global $wpdb;
 $wpdb->query("TRUNCATE TABLE {$wpdb->prefix}wpctl_jobs");
-foreach(['wpctl_config','wpctl_direct','wpctl_backup'] as $key)delete_option($key);
+foreach(['wpctl_config','wpctl_direct','wpctl_backup','wpctl_pending_backup'] as $key)delete_option($key);
 function assert_link($ok,$label){if(!$ok)throw new RuntimeException($label);echo "PASS $label\n";}
 function blocked_link($fn,$label){try{$fn();}catch(InvalidArgumentException $e){echo "PASS $label\n";return;}throw new RuntimeException($label);}
 foreach(['view','config','engineer','restore'] as $cap)wp_get_current_user()->add_cap('wpctl_local_'.$cap);
@@ -50,10 +50,14 @@ $body=$original;
 blocked_link(function()use($body){WPCTL\candidate($body,['mode'=>'raw','raw'=>$body."include other;\n"]);},'reject include');
 WPCTL\direct_action('apply',$fetch());
 assert_link($body!==$original && $count===1,'apply');
+$failed=true;
 WPCTL\direct_action('restore',['confirm'=>1]);
-assert_link($body===$original && $count===2,'manual restore');
+assert_link($body===$original && $count===2,'manual restore during outage');
+$good=get_option('wpctl_backup');
 $failed=true;
 WPCTL\direct_action('apply',$fetch());
 assert_link($body===$original && $count===4,'automatic recovery on 502');
+assert_link($good===get_option('wpctl_backup') && !get_option('wpctl_pending_backup'),'preserve last backup');
+blocked_link(function()use($body){WPCTL\candidate("proxy_no_cache 1;\n".$body,['mode'=>'simple','cache'=>'keep']);},'inherited policy');
 WPCTL\connect_site(['disconnect'=>1,'confirm'=>1]);
 foreach(['view','config','engineer','restore'] as $cap)wp_get_current_user()->remove_cap('wpctl_local_'.$cap);

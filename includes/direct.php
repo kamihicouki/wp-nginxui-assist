@@ -42,7 +42,7 @@ function direct_panel($c) {
             form('local','apply');echo '<input type="hidden" name="key" value="'.esc_attr($draft['key']).'">';button('検証して反映');
         }
     }
-    if (permitted('local','restore') && get_option('wpctl_backup')) {
+    if (permitted('local','restore') && (get_option('wpctl_backup') || get_option('wpctl_pending_backup'))) {
         form('local','restore');echo '<label><input name="confirm" required type="checkbox">前回反映直前の内容に戻す</label>';button('復元する');
     }
     echo '</div>';
@@ -95,7 +95,11 @@ function candidate($text,$d) {
     $base=preg_replace($pattern,'',$text);
     ensure(strpos($base,$begin)===false);
     $rx='~^([ \t]*)location\s+/\s*\{[ \t]*\R([^{}]*?)^([ \t]*)\}~m';
-    ensure(preg_match_all($rx,$base,$loc,PREG_SET_ORDER|PREG_OFFSET_CAPTURE)===1);
+    ensure(preg_match_all($rx,$base,$loc,PREG_SET_ORDER|PREG_OFFSET_CAPTURE)>=1);
+    $loc=array_values(array_filter($loc,static function($match) {
+        return preg_match('/^\s*(proxy|fastcgi)_pass\s+/m',$match[2][0]);
+    }));
+    ensure(count($loc)===1);
     $body=$loc[0][2][0];$offset=$loc[0][2][1];
     ensure(preg_match('/^\s*(proxy|fastcgi)_pass\s+/m',$body,$m));
     $mode=$m[1];
@@ -104,12 +108,16 @@ function candidate($text,$d) {
     $lines=[$begin];
     if ($d['cache']==='keep' && preg_match('/# wpctl begin\R\s*((?:proxy|fastcgi)_cache [\w-]+;)/',$text,$prev)) $lines[]=$prev[1];
     if ($d['cache']!=='keep') {
-        ensure(!preg_match('/^\s*\w+_cache\s/m',$body));
+        if (preg_match('/^\s*\w+_cache\s/m',$body)) {
+            $clean=preg_replace('/^[ \t]*'.$mode.'_cache[ \t]+[\w-]+;[ \t]*\R/m','',$body,-1,$count);
+            ensure($count===1 && !preg_match('/^\s*\w+_cache\s/m',$clean));
+            $base=substr_replace($base,$clean,$offset,strlen($body));
+        }
         $zone=$d['cache']==='off'?'off':trim($d['zone']??'');
         ensure(preg_match('/^[A-Za-z0-9_-]+$/D',$zone));
         $lines[]=$mode.'_cache '.$zone.';';
     }
-    ensure(!preg_match('/^\s*(?:proxy|fastcgi)_(?:cache_valid|cache_bypass|no_cache)\s/m',$body));
+    ensure(!preg_match('/^\s*(?:proxy|fastcgi)_(?:cache_valid|cache_bypass|no_cache)\s/m',$base));
     $lines[]='set $wpctl_skip 0;';
     $cookie=$detail?trim($d['cookie']??''):'';
     ensure(preg_match('/^[a-zA-Z0-9_-]*$/D',$cookie));
@@ -153,26 +161,32 @@ function probe() {
 function write_site($c,$s,$text) {
     api($c,'sites/'.rawurlencode($s['name']),['content'=>$text,'overwrite'=>true,'post_action'=>'reload_nginx']+$s['meta']);
 }
-function commit_site($c,$old,$text) {
+function commit_site($c,$old,$text,$recoveryCode=null) {
     global $wpdb;
     $lock='wpctl_write_'.md5(home_url());
     ensure($wpdb->get_var($wpdb->prepare('SELECT GET_LOCK(%s,0)',$lock)));
     try {
-        $code=probe();
+        $code=$recoveryCode??probe();
         ensure(binding(saved_connection())===binding($c) && snapshot($c)['rev']===$old['rev']);
-        $backup=['snapshot'=>$old,'domain'=>$c['domain'],'ui'=>$c['ui'],'new'=>$text];
-        ensure(update_option('wpctl_backup',seal($backup),false));
+        $backup=['snapshot'=>$old,'domain'=>$c['domain'],'ui'=>$c['ui'],'new'=>$text,'code'=>$code];
+        ensure(update_option('wpctl_pending_backup',seal($backup),false));
         try {
             write_site($c,$old,$text);
             $current=snapshot($c);
             ensure($current['text']===$text && $current['meta']===$old['meta'] && probe()===$code);
+            ensure(update_option('wpctl_backup',seal($backup),false));
+            delete_option('wpctl_pending_backup');
             return '反映後の原文とサイト応答を確認しました。HTTP '.$code.' ／ '.diagnose($text);
         } catch (\Throwable $e) {
             $current=snapshot($c);
-            if ($current['rev']===$old['rev']) return '反映されませんでした。旧設定を確認しました。権限と構文を確認してください。';
+            if ($current['rev']===$old['rev']) {
+                delete_option('wpctl_pending_backup');
+                return '反映されませんでした。旧設定を確認しました。権限と構文を確認してください。';
+            }
             ensure($current['text']===$text && $current['meta']===$old['meta']);
             write_site($c,$old,$old['text']);
             ensure(snapshot($c)['rev']===$old['rev'] && probe()===$code);
+            delete_option('wpctl_pending_backup');
             return '異常を検出し、直前の設定とサイト応答を復元しました。';
         }
     } finally { $wpdb->get_var($wpdb->prepare('SELECT RELEASE_LOCK(%s)',$lock)); }
@@ -195,10 +209,11 @@ function direct_action($op,$d) {
         return '設定を取得しました。'.diagnose($s['text']);
     }
     if ($op==='restore') {
-        $b=unseal(get_option('wpctl_backup'));
+        $b=unseal(get_option('wpctl_pending_backup'));
+        if (!$b || $b['new']!==$s['text']) $b=unseal(get_option('wpctl_backup'));
         ensure(!empty($d['confirm']) && $b && $b['ui']===$c['ui'] && $b['domain']===$c['domain'] && $b['new']===$s['text']
             && $b['snapshot']['path']===$s['path'] && $b['snapshot']['meta']===$s['meta']);
-        return commit_site($c,$s,$b['snapshot']['text']);
+        return commit_site($c,$s,$b['snapshot']['text'],$b['code']??null);
     }
     $state=unseal(get_transient($edit));
     ensure($state && $state['binding']===binding($c) && $state['snapshot']['rev']===$s['rev']);

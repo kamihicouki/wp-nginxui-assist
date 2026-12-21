@@ -9,7 +9,7 @@ function permitted($site,$op) {
     if ($op==='permissions') return manage_roles();
     if (in_array($op,['preview','apply','status','restore'],true) && !saved_connection()) return false;
     if (in_array($op,['purge','batch','retry'],true) && !cache_ready()) return false;
-    if ($op==='status' && allowed('local','config')) return true;
+    if ($op==='status' && (allowed('local','config') || allowed('local','restore'))) return true;
     $caps=['draft'=>'rules','save'=>'rules','test'=>'rules','export'=>'rules','monitor'=>'monitor','status'=>'view','download'=>'config','preview'=>'config','apply'=>'config','restore'=>'restore','purge'=>'purge','batch'=>'purge','retry'=>'purge'];
     return isset($caps[$op]) && allowed($site,$caps[$op]);
 }
