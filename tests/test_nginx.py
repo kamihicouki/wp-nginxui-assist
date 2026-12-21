@@ -89,8 +89,16 @@ http {{
             (root / 'logs').mkdir()
             (root / 'nginx.conf').write_text(f"""
 daemon off;
+pid logs/nginx.pid;
+error_log logs/error.log;
 events {{}}
 http {{
+    access_log off;
+    client_body_temp_path body;
+    proxy_temp_path proxy;
+    fastcgi_temp_path fastcgi;
+    scgi_temp_path scgi;
+    uwsgi_temp_path uwsgi;
     proxy_cache_path cache keys_zone=demo:1m;
     server {{
         listen 127.0.0.1:{origin};
@@ -107,7 +115,7 @@ http {{
     }}
 }}
 """)
-            proc = subprocess.Popen([os.environ['TEST_NGINX'], '-p', tmp+'/', '-c', 'nginx.conf'])
+            proc = subprocess.Popen([os.environ['TEST_NGINX'], '-p', tmp+'/', '-c', 'nginx.conf', '-e', 'stderr'])
             try:
                 for _ in range(100):
                     try:
