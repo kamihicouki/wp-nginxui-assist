@@ -9,6 +9,7 @@ jobs:
       - uses: actions/checkout@v4
       - run: find . -name '*.php' -exec php -l {} \; | tee /tmp/lint; ! grep -E 'Errors parsing|Parse error' /tmp/lint
       - run: sudo apt-get update -qq && sudo apt-get install -y nginx
+      - run: php tests/apache-notice.php
       - run: TEST_NGINX=/usr/sbin/nginx python3 -m unittest discover -s tests
   wordpress:
     runs-on: ubuntu-latest

@@ -21,3 +21,20 @@ foreach ([
 fclose($tmp);
 if (!WPCTL\apache_rule_issue($path)) throw new RuntimeException('missing file');
 echo "PASS 7 checks\n";
+foreach (['Require valid-user',WPCTL\apache_body(),str_replace(WPCTL\ticket_dir(),'/old/cache/tickets',$rule)] as $old) {
+    $tmp=tmpfile();
+    $file=stream_get_meta_data($tmp)['uri'];
+    $text=$base.$old."\n# BEGIN WordPress\n# END WordPress\n";
+    fwrite($tmp,$text);
+    fflush($tmp);
+    if (!WPCTL\sync_apache_rule($file,false) || file_get_contents($file)!==$text) throw new Exception('preview');
+    if (!WPCTL\sync_apache_rule($file,true) || WPCTL\sync_apache_rule($file,true)) throw new Exception('repeat');
+    if (file_get_contents($file)!==str_replace($old,$rule,$text)) throw new Exception('scope');
+    fclose($tmp);
+    if (file_exists($file)) unlink($file);
+}
+foreach ([$rule."\n".$rule,str_replace('Require valid-user','Require all granted',$rule),'Require valid-user'."\nRequire ip 127.0.0.1"] as $invalid) {
+    try {WPCTL\apache_candidate($base.$invalid);throw new Exception('conflict');}
+    catch (InvalidArgumentException $e) {}
+}
+echo "PASS managed block\n";
