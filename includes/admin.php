@@ -10,6 +10,7 @@ function resources() {
 function permitted($site, $op) {
     if (!isset(sites()[$site]) || !preg_match('/^[a-z0-9_]+$/D',$site)) return false;
     if (in_array($op,['purge','retry','batch'],true) && !cache_ready()) return false;
+    if ($op === 'connect') return $site==='local' && !defined('WPCTL_SITES') && manage_roles() && current_user_can('install_plugins');
     if ($op === 'permissions') return manage_roles();
     if ($op === 'monitor') return $site === 'local' && allowed($site,'monitor');
     if (isset(resources()[$op])) return !empty(sites()[$site]['keys'][$op]) && allowed($site,$op);
@@ -24,7 +25,7 @@ function permitted($site, $op) {
 
 function menu() {
     foreach (sites() as $id=>$cfg) {
-        foreach (array_merge(['permissions','monitor','status','draft','preview','purge','purge_all','open'],array_keys(resources())) as $op) {
+        foreach (array_merge(['connect','permissions','monitor','status','draft','preview','purge','purge_all','open'],array_keys(resources())) as $op) {
             if (permitted($id,$op)) {
                 add_menu_page('Nginx UI','Nginx UI','read','wpctl',__NAMESPACE__.'\\screen','dashicons-admin-network');
                 return;
@@ -53,7 +54,7 @@ function screen() {
         if (permitted($msg[0],$msg[1])) operation_result($msg[0],$msg[1],$msg[2]);
     }
     foreach (sites() as $id=>$cfg) {
-        $ops = array_filter(array_merge(['permissions','monitor','status','preview','open','draft','purge','purge_all'],array_keys(resources())),function($op) use ($id){return permitted($id,$op);});
+        $ops = array_filter(array_merge(['connect','permissions','monitor','status','preview','open','draft','purge','purge_all'],array_keys(resources())),function($op) use ($id){return permitted($id,$op);});
         if (!$ops) continue;
         workspace_header($id,$ops);
         if (permitted($id,'purge')) {
@@ -75,8 +76,16 @@ function screen() {
         }
         if (permitted($id,'draft')) {
             panel($id,'rules');
-            echo '<h3>更新ルール</h3><p>優先度は大きい値を優先。同順位は先頭を優先。now は即時、later は5分後、purge は削除のみです。</p>';
+            echo '<h3>更新ルール</h3><p>投稿の変更をトップページや関連ページにも反映できます。</p>';
             if (!cache_ready()) echo '<p>接続前のためルールの編集・試算のみ利用できます。自動更新は停止中です。</p>';
+
+            $draft = get_transient('wpctl_draft_'.get_current_user_id());
+            if ($draft) {
+                rule_review($draft['old'],$draft['config']);
+                form($id,'save');
+                echo '<input type="hidden" name="key" value="'.esc_attr($draft['key']).'">';
+                button('ルールを保存');
+            }
             editor($id);
             echo '<details><summary>設定の移行・JSON 編集</summary>';
             form($id,'export'); button('JSON をエクスポート');
@@ -84,13 +93,6 @@ function screen() {
             echo '<textarea class="large-text code" rows="16" name="config">'.esc_textarea(pretty(config())).'</textarea>';
             button('編集・インポート内容を確認');
             echo '</details>';
-            $draft = get_transient('wpctl_draft_'.get_current_user_id());
-            if ($draft) {
-                echo '<h4>変更後のルール</h4><pre>'.esc_html(pretty($draft['config'])).'</pre>';
-                form($id,'save');
-                echo '<input type="hidden" name="key" value="'.esc_attr($draft['key']).'">';
-                button('ルールを保存');
-            }
             echo '</div>';
         }
         if (permitted($id,'monitor')) { panel($id,'history'); monitor(); echo '</div>'; }
@@ -162,6 +164,7 @@ function screen() {
             }
             echo '</div>';
         }
+        if (permitted($id,'connect')) connection_panel();
         if (permitted($id,'permissions')) { panel($id,'access'); permissions_panel($id); echo '</div>'; }
         echo '</section>';
     }
@@ -191,6 +194,7 @@ function execute($site,$op,$data) {
         return call_agent($site,$op,$payload);
     }
     switch ($op) {
+        case 'connect': return connect_site($data);
         case 'permissions': return save_permissions($site,$data);
         case 'export':
             nocache_headers();
@@ -199,7 +203,7 @@ function execute($site,$op,$data) {
             echo pretty(config());
             exit;
         case 'draft':
-            if (isset($data['editor'])) $data['config'] = pretty(from_editor($data));
+            if (isset($data['editor'])) { ensure(isset($data['editor_complete'])); $data['config'] = pretty(from_editor($data)); }
             ensure(strlen($data['config']) <= 65536);
             $config = parse_config(json_decode($data['config'],true));
             delete_transient($draft_key);
@@ -213,7 +217,7 @@ function execute($site,$op,$data) {
             update_option('wpctl_config',$draft['config'],false);
             ensure(config() === $draft['config']);
             delete_transient($draft_key);
-            return '保存しました。Nginx 設定はまだ変更していません。';
+            return count(config()['rules']).' 件のルールを保存しました。'.(config()['enabled']?'次の投稿更新から適用します。':'自動更新は停止中です。').' Nginx の設定は変更していません。';
         case 'test':
             ensure(current_user_can('read_post',(int)$data['post_id']));
             return plan((int)$data['post_id'],$data['event'],config());
@@ -264,40 +268,12 @@ function submit() {
     try {
         $result = execute($site,$op,$data);
     } catch (\Throwable $e) {
-        $result = '入力、接続、権限、最新状態を確認してください。反映結果が不明な場合は状態確認を行ってください。';
+        $result = $op==='connect' ? '接続を確認できません。URL、鍵、未完了の処理、自動更新の状態を確認してください。' : '入力、接続、権限、最新状態を確認してください。反映結果が不明な場合は状態確認を行ってください。';
     }
     set_transient('wpctl_result_'.get_current_user_id(),[$site,$op,is_string($result) ? $result : pretty($result)],120);
-    $tab=['draft'=>'rules','save'=>'rules','permissions'=>'access','test'=>'home','purge'=>'home','retry'=>'home','batch'=>'home'][$op] ?? 'server';
+    $tab=['connect'=>'link','draft'=>'rules','save'=>'rules','permissions'=>'access','test'=>'home','purge'=>'home','retry'=>'home','batch'=>'home'][$op] ?? 'server';
     wp_safe_redirect(add_query_arg('section',$site.'-'.$tab,admin_url('admin.php?page=wpctl')));
     exit;
-}
-
-function editor($site) {
-    $c = config();
-    form($site,'draft');
-    echo '<input type="hidden" name="editor" value="1">';
-    foreach (['enabled'=>'自動削除','warm'=>'事前生成'] as $key=>$label)
-        echo '<label><input type="checkbox" name="'.$key.'" '.checked(true,$c[$key],false).'>'.$label.'</label> ';
-    echo '<p><label>フォームなどの除外パス（前方一致、1行ずつ）<br><textarea name="exclude" rows="5" class="large-text">'.esc_textarea(implode("\n",$c['policy']['exclude'])).'</textarea></label></p>';
-    echo '<p>保存後は事前生成から除外します。Nginx には「キャッシュ設定」で差分を確認して反映してください。</p>';
-    echo '<p>対象は self（詳細）、home（トップ）、parent（親）、tax:category（分類）、related:名前、/固定パス/ をカンマ区切りで指定。投稿タイプを空にすると行を削除します。</p>';
-    echo '<div class="wc-scroll"><table class="widefat striped"><thead><tr><th>イベント</th><th>投稿タイプ</th><th>対象</th><th>優先度</th><th>処理</th></tr></thead><tbody>';
-    $c['rules'][] = ['type'=>'','event'=>'post','targets'=>['self'],'priority'=>50,'action'=>'now'];
-    foreach ($c['rules'] as $i=>$r) {
-        $name='rule['.$i.']';
-        echo '<tr><td><select aria-label="イベント" name="'.$name.'[event]">';
-        foreach(array_unique(array_merge(events(),[$r['event']])) as $event)
-            echo '<option '.selected($event,$r['event'],false).'>'.esc_html($event).'</option>';
-        echo '</select></td>';
-        foreach (['type'=>$r['type'],'targets'=>implode(',',$r['targets']),'priority'=>$r['priority']] as $key=>$v)
-            echo '<td><input aria-label="'.esc_attr($key).'" class="widefat" name="'.$name.'['.$key.']" value="'.esc_attr($v).'"></td>';
-        echo '<td><select aria-label="処理" name="'.$name.'[action]">';
-        foreach (['now'=>'即時','later'=>'遅延','purge'=>'削除のみ'] as $v=>$label)
-            echo '<option value="'.$v.'" '.selected($v,$r['action'],false).'>'.$label.'</option>';
-        echo '</select></td></tr>';
-    }
-    echo '</tbody></table></div>';
-    button('ルール変更を確認');
 }
 
 function from_editor($data) {
@@ -308,12 +284,14 @@ function from_editor($data) {
         $paths = preg_split('/\s+/',trim($data['exclude']),-1,PREG_SPLIT_NO_EMPTY);
         $c['policy']['exclude'] = array_values(array_unique($paths));
     }
+    $c_original=$c;
     $c['rules']=[];
-    foreach ($data['rule'] as $r) {
-        if (trim($r['type'])==='') continue;
+    foreach ($data['rule'] as $index=>$r) {
+        if (isset($r['remove'])) continue;
+        if (trim($r['type'])==='') { ensure($index===array_key_last($data['rule']) && $index===count($c_original['rules'])); continue; }
         ensure(ctype_digit($r['priority']));
         $r['priority']=(int)$r['priority'];
-        $r['targets']=array_map('trim',explode(',',$r['targets']));
+        $r['targets']=array_merge($r['selected'] ?? [],array_filter(array_map('trim',explode(',',$r['targets'])),'strlen'));
         $c['rules'][]=$r;
     }
     return $c;

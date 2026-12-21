@@ -29,3 +29,17 @@
 .wpctl .wc-scroll th{color:#354457;background:#f4f6f8}
 .wpctl .wc-danger{color:#a52521}
 @media(max-width:650px){.wpctl .wc-head,.wpctl nav,.wpctl .wc-panel{padding-inline:14px}.wpctl nav{gap:16px}.wpctl .wc-stats{grid-template-columns:1fr 1fr}.wpctl label{display:block}.wpctl .wc-guide{padding:14px}}
+.wpctl .wc-help{display:inline-block;position:relative;margin-right:16px}
+.wpctl .wc-help button{border:1px solid #647789;background:white;color:#385169;cursor:help;border-radius:50%;width:21px;height:21px;padding:0;font-weight:bold}
+.wpctl .wc-help span{display:none;position:absolute;bottom:130%;left:0;z-index:5;width:min(260px,54vw);padding:10px 14px;background:#172d39;color:white;border-radius:6px;line-height:1.7}
+.wpctl .wc-help:hover span,.wpctl .wc-help button[aria-expanded=true]+span{display:block}
+.wpctl .wc-rule{border:1px solid #d6dee4;border-radius:6px;padding:0 16px;margin-top:9px}
+.wpctl .wc-rule summary{line-height:2;overflow-wrap:anywhere}
+.wpctl .wc-rule summary span{margin-left:14px;color:#176b64;font-weight:500}
+.wpctl .wc-rule fieldset{margin-block:12px}
+.wpctl .wc-rule legend{font-weight:600;margin-bottom:8px}
+.wpctl .wc-rule label{margin-right:12px}
+.wpctl .wc-rule .wc-effect{padding:10px 14px;background:#edf7f6;border-radius:4px;overflow-wrap:anywhere}
+.wpctl .wc-rule[open] summary{border-bottom:1px solid #e1e7ec;margin-bottom:14px}
+.wpctl .wc-panel form{position:relative}
+@media(max-width:760px){.wpctl .wc-help{position:static}.wpctl .wc-help span{position:static;margin:6px 0}.wpctl .wc-rule summary span{display:block;margin:0}}

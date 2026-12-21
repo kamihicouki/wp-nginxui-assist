@@ -21,7 +21,9 @@ Each rule matches an event and post type. Targets are self, home, parent, tax:ta
 
 ## Connection
 
-Use [agent setup](agent/README.md). In wp-config.php, configure only the operations your site needs. Keep secrets in server environment variables. Never put the Nginx UI token in WordPress.
+Use [agent setup](agent/README.md). For a single site, open Nginx UI → 接続設定 as an administrator with plugin installation rights. Enter the UI and agent HTTPS URLs and paste the agent keys JSON (distinct status and purge keys required). WordPress tests status before saving. This needs PHP sodium and stable WordPress salts. Reconnect after a site URL or salt change. No WordPress configuration file edits or environment variables are required.
+
+For existing multi-site mappings, WPCTL_SITES takes precedence and disables the form. Keep those secrets in server environment variables. Never put the Nginx UI token in WordPress.
 
     define('WPCTL_SITES', [
         'local' => [
