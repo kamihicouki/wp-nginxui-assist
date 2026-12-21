@@ -29,19 +29,21 @@ function schedule($due) {
 
 function enqueue($paths, $owner = 0) {
     global $wpdb;
+    $ok=true;
     foreach ($paths as $path=>$job) {
         ensure(valid_path($path));
         $saved = $wpdb->replace($wpdb->prefix.'wpctl_jobs',[
             'id'=>hash('sha256',$path),'generation'=>wp_generate_uuid4(),'path'=>$path,
             'phase'=>$job['action'],'priority'=>$job['priority'],'due'=>time(),'owner'=>$owner,
         ]);
-        if (!$saved) update_option('wpctl_queue_error',time(),false);
+        if (!$saved) { $ok=false; update_option('wpctl_queue_error',time(),false); }
     }
     if ($paths) schedule(time());
+    return $ok;
 }
 
 function register_events() {
-    if (!config()['enabled'] || empty(sites()['local']['keys']['purge'])) return;
+    if (!config()['enabled'] || !cache_ready()) return;
     $before = [];
     $capture = function($id) use (&$before) {
         $before[$id] = plan($id,'post',config());
