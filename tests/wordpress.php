@@ -95,3 +95,8 @@ check_ctl(strpos($view,'削除後5分')!==false,'readable plan');
 $rule=['type'=>'post','event'=>'post','selected'=>['home','self'],'targets'=>'related:prices, tax:genre','priority'=>'60','action'=>'now'];
 $edited=WPCTL\from_editor(['rule'=>[$rule]]);
 check_ctl($edited['rules'][0]['targets']===['home','self','related:prices','tax:genre'],'guided and advanced targets');
+
+$remove=wp_insert_post(['post_title'=>'Delete check','post_type'=>'post','post_status'=>'publish']);
+$removedPath=WPCTL\path_of(get_permalink($remove));
+wp_delete_post($remove,true);
+check_ctl($wpdb->get_var($wpdb->prepare("SELECT phase FROM {$wpdb->prefix}wpctl_jobs WHERE path=%s",$removedPath))==='purge','deleted posts never warm');

@@ -38,7 +38,10 @@ function enqueue($paths, $owner = 0) {
         ]);
         if (!$saved) { $ok=false; update_option('wpctl_queue_error',time(),false); }
     }
-    if ($paths) schedule(time());
+    if ($paths) {
+        schedule(time());
+        if (generation_active() && !has_action('shutdown',__NAMESPACE__.'\\tick')) add_action('shutdown',__NAMESPACE__.'\\tick');
+    }
     return $ok;
 }
 
@@ -51,7 +54,8 @@ function register_events() {
     add_action('pre_post_update',$capture);
     add_action('before_delete_post',$capture);
     $flush = function($id) use (&$before) {
-        $new = plan($id,'post',config());
+        // deleted_post の時点では WordPress のオブジェクトキャッシュに投稿が残る。
+        $new = current_filter()==='deleted_post' ? [] : plan($id,'post',config());
         foreach (($before[$id] ?? []) as $path=>$rule) {
             if (!isset($new[$path])) $new[$path] = ['priority'=>$rule['priority'],'action'=>'purge'];
         }
@@ -87,7 +91,8 @@ function tick() {
     }
     try {
         schedule(time()+180);
-        $jobs = $wpdb->get_results($wpdb->prepare("SELECT * FROM $table WHERE due <= %d AND attempts < 5 ORDER BY priority DESC,due,id LIMIT 10",time()));
+        $server=generation_active()?" AND phase != 'warm'":'';
+        $jobs = $wpdb->get_results($wpdb->prepare("SELECT * FROM $table WHERE due <= %d $server AND attempts < 5 ORDER BY priority DESC,due,id LIMIT 10",time()));
         foreach ($jobs as $j) {
             $where = ['id'=>$j->id,'generation'=>$j->generation];
             if ($j->owner ? !user_can((int)$j->owner,'wpctl_local_purge') : !config()['enabled']) {
@@ -114,7 +119,7 @@ function tick() {
                 $wpdb->update($table,['attempts'=>$j->attempts+1,'due'=>time()+30*(2**$j->attempts)],$where);
             }
         }
-        $due = $wpdb->get_var("SELECT MIN(due) FROM $table WHERE attempts < 5");
+        $due = $wpdb->get_var("SELECT MIN(due) FROM $table WHERE attempts < 5".(generation_active()?" AND phase != 'warm'":""));
         if ($due) schedule(max(time()+1,(int)$due));
         else wp_clear_scheduled_hook('wpctl_tick');
     } finally {
