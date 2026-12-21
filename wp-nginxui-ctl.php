@@ -2,7 +2,7 @@
 /**
  * Plugin Name: wp-nginxui-ctl
  * Description: Site-scoped Nginx UI controls and portable WordPress cache rules.
- * Version: 0.7.0
+ * Version: 0.8.0
  * Requires PHP: 7.4
  * Requires at least: 5.9
  * License: GPL-2.0-or-later
@@ -18,6 +18,8 @@ require_once __DIR__.'/includes/admin.php';
 require_once __DIR__.'/includes/workspace.php';
 require_once __DIR__.'/includes/operations.php';
 
+require_once __DIR__.'/includes/generation.php';
+require_once __DIR__.'/includes/background.php';
 require_once __DIR__.'/includes/direct.php';
 require_once __DIR__.'/includes/invalidation.php';
 function sites() {

@@ -3,7 +3,7 @@ namespace WPCTL;
 defined('ABSPATH') || exit;
 
 function cache_ready() {
-    return !empty(saved_connection()['purge_key']) || (bool)has_filter('wpctl_direct_purge');
+    return generation_active() || !empty(saved_connection()['purge_key']) || (bool)has_filter('wpctl_direct_purge');
 }
 
 // テーマや他のプラグインからも使える。呼び出し元で操作権限を検証する。
@@ -29,8 +29,8 @@ add_action('admin_bar_menu',__NAMESPACE__.'\\toolbar',999);
 function workspace_assets($hook) {
     if ($hook!=='toplevel_page_wpctl') return;
     $base=plugin_dir_url(dirname(__DIR__).'/wp-nginxui-ctl.php');
-    wp_enqueue_style('wpctl',$base.'assets/admin.css',[],'0.7.0');
-    wp_enqueue_script('wpctl',$base.'assets/admin.js',[],'0.7.0',true);
+    wp_enqueue_style('wpctl',$base.'assets/admin.css',[],'0.8.0');
+    wp_enqueue_script('wpctl',$base.'assets/admin.js',[],'0.8.0',true);
 }
 add_action('admin_enqueue_scripts',__NAMESPACE__.'\\workspace_assets');
 

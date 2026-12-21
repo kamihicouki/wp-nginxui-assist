@@ -33,6 +33,10 @@ function verify_purge($c,$path,$key) {
 function invalidate($path) {
     ensure(valid_path($path));
     $c=saved_connection();
+    if (generation_active()) {
+        rotate_page($path);
+        return '旧キャッシュを無効化しました';
+    }
     if (!empty($c['purge_key'])) {
         ensure($c['domain']===site_domain());
         cache_request($path,$c['purge_key']);

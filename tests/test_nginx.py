@@ -78,3 +78,65 @@ http {{
             finally:
                 proc.terminate()
                 proc.wait(timeout=5)
+
+    def test_basic(self):
+        from urllib.error import HTTPError
+        origin, proxy = port(), port()
+        config = subprocess.check_output(['php', str(Path(__file__).with_name('basic.php'))], text=True)
+        config = config.replace('https://127.0.0.1:8443', f'http://127.0.0.1:{origin}')
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'logs').mkdir()
+            (root / 'nginx.conf').write_text(f"""
+daemon off;
+pid logs/nginx.pid;
+error_log logs/error.log;
+events {{}}
+http {{
+    access_log off;
+    client_body_temp_path body;
+    proxy_temp_path proxy;
+    fastcgi_temp_path fastcgi;
+    scgi_temp_path scgi;
+    uwsgi_temp_path uwsgi;
+    proxy_cache_path cache keys_zone=demo:1m;
+    server {{
+        listen 127.0.0.1:{origin};
+        if ($http_authorization != "Basic YTpi") {{return 401;}}
+        location = /wp-content/plugins/wp-nginxui-ctl/includes/check-basic.php {{
+            add_header X-WPCTL-Revision "test";
+            return 204;
+        }}
+        location / {{return 200 "public:$http_cookie";}}
+    }}
+    server {{
+        listen 127.0.0.1:{proxy};
+        {config}
+    }}
+}}
+""")
+            proc = subprocess.Popen([os.environ['TEST_NGINX'], '-p', tmp+'/', '-c', 'nginx.conf', '-e', 'stderr'])
+            try:
+                for _ in range(100):
+                    try:
+                        with socket.create_connection(('127.0.0.1',proxy), timeout=.2):
+                            break
+                    except OSError:
+                        time.sleep(.02)
+                def read(auth='Basic YTpi', **headers):
+                    if auth:
+                        headers['Authorization']=auth
+                    with urlopen(Request(f'http://127.0.0.1:{proxy}/page',headers=headers),timeout=3) as r:
+                        return r.headers['X-WPCTL-Cache'],r.read()
+                cookie='wordpress_logged_in_demo=1'
+                self.assertEqual(read(Cookie=cookie,**{'X-WPCTL-View':'public'}),('MISS',b'public:'))
+                self.assertEqual(read(),('HIT',b'public:'))
+                self.assertEqual(read(Cookie=cookie),('BYPASS',b'public:'+cookie.encode()))
+                for auth in [None,'Basic YTpj']:
+                    with self.assertRaises(HTTPError) as exc:
+                        read(auth)
+                    self.assertEqual(exc.exception.code,401)
+                    exc.exception.close()
+            finally:
+                proc.terminate()
+                proc.wait(timeout=5)

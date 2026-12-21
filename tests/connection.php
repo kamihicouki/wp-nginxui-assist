@@ -61,3 +61,27 @@ assert_link($good===get_option('wpctl_backup') && !get_option('wpctl_pending_bac
 blocked_link(function()use($body){WPCTL\candidate("proxy_no_cache 1;\n".$body,['mode'=>'simple','cache'=>'keep']);},'inherited policy');
 WPCTL\connect_site(['disconnect'=>1,'confirm'=>1]);
 foreach(['view','config','engineer','restore'] as $cap)wp_get_current_user()->remove_cap('wpctl_local_'.$cap);
+
+// 閉じた管理画面に依存しない CLI での処理を再現する。
+$user=wp_get_current_user();
+$user->add_cap('wpctl_local_purge');
+update_option('wpctl_direct',WPCTL\seal(['generation'=>true,'background'=>true,'domain'=>'example.test']),false);
+$seen=[];$reject=false;
+add_filter('pre_http_request',function($prev,$args,$url)use(&$seen,&$reject){
+    if ($url!=='https://example.test/warm/') return $prev;
+    $ticket=$args['headers']['X-WPCTL-Warm'];
+    $file=WPCTL\ticket_dir().'/'.sha1($ticket.'GET /warm/ HTTP/1.1').'-'.wp_date('YmdHi');
+    assert_link(is_file($file) && empty($args['cookies']) && !isset($args['headers']['Authorization']) && $args['redirection']===0,'scoped anonymous request');
+    $seen[]=$file;
+    return ['response'=>['code'=>$reject?401:200],'body'=>'','headers'=>['X-WPCTL-Cache'=>count($seen)%2?'MISS':'HIT']];
+},99,3);
+WPCTL\enqueue(['/warm/'=>['priority'=>50,'action'=>'now']],1);
+WPCTL\tick();
+WPCTL\tick();
+assert_link(count(array_unique($seen))===4 && !$wpdb->get_var("SELECT COUNT(*) FROM {$wpdb->prefix}wpctl_jobs"),'worker confirms both encodings');
+$reject=true;
+blocked_link(function(){WPCTL\background_warm('/warm/');},'reject HTTP 401');
+blocked_link(function(){WPCTL\background_warm('/wp-admin/');},'excluded admin');
+assert_link(!array_filter($seen,'is_file'),'tickets removed on success and failure');
+delete_option('wpctl_direct');
+$user->remove_cap('wpctl_local_purge');

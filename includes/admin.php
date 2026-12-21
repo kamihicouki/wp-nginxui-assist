@@ -49,6 +49,13 @@ function screen() {
         if (!$ops) continue;
         workspace_header($id,$ops);
         if (permitted($id,'purge')) {
+            if (generation_active()) {
+                if (background_active()) echo '<p>Basic 認証を維持したまま、サーバーが公開ページを事前生成します。処理中に画面を閉じても構いません。</p>';
+                else echo '<p>Basic 認証を維持しています。更新すると古いページはすぐに無効になります。事前生成は権限のある管理画面を開いている間に、このブラウザで実行します。</p>';
+                form($id,'retry');
+                echo '<input type="hidden" name="tick" value="1">';
+                button('待機中の処理を実行');
+            }
             echo '<h3>ページを更新</h3><p>このサイトのパスを指定します。次の処理で古いキャッシュを削除します。</p>';
             form($id,'purge');
             echo '<label>パス <input type="text" name="path" required value="'.esc_attr(requested_path()).'"></label> <label><input type="checkbox" name="warm">削除後に再生成</label> ';
@@ -138,6 +145,10 @@ function execute($site,$op,$data) {
             wp_schedule_single_event(time(),'wpctl_batch');
             return '公開コンテンツの再生成を予約しました。';
         case 'retry':
+            if (isset($data['tick'])) {
+                tick();
+                return '待機中の処理を実行しました。結果は更新履歴で確認できます。';
+            }
             $wpdb->query("UPDATE {$wpdb->prefix}wpctl_jobs SET attempts=0 WHERE attempts >= 5");
             schedule(time());
             return '再試行を予約しました。';

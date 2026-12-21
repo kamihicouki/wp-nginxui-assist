@@ -66,8 +66,10 @@ function connect_site($data) {
     global $wpdb;
     ensure(permitted('local','connect'));
     $c=saved_connection();
+    if (isset($data['background'])) return setup_background($c,$data);
     if (isset($data['verify_purge'])) {
         ensure(!empty($data['confirm']) && permitted('local','status') && allowed('local','purge'));
+        ensure(empty($c['generation']));
         return verify_purge($c,trim($data['path']),trim($data['purge_key']));
     }
     if (empty($data['recheck'])) {
@@ -106,6 +108,12 @@ function connection_panel() {
     button('接続を確認して保存');
     if ($c) {
         if (allowed('local','purge') && permitted('local','status')) {
+            if (generation_active()) background_panel();
+            echo '<h3>Basic 認証サイトのキャッシュ検証</h3><p>このブラウザで公開ページを読み込みます。WordPress の Cookie は転送先に送りません。Basic 認証情報は保存しません。</p>
+                <label>確認する公開パス <input id="wpctl-path" required value="/"></label>
+                <button type="button" id="wpctl-verify" class="button">認証と再生成を検証</button>
+                <button type="button" id="wpctl-read" class="button">配信状態を確認</button>
+                <p role="status" id="wpctl-report"></p>';
             echo '<details><summary>既存の PURGE 機能を検証する</summary><p>認証付き PURGE、X-WPCTL-Purge と X-Cache に対応したサイト専用です。検証用の公開ページ1件を削除・再生成します。管理トークンは使用できません。</p>';
             form('local','connect');
             echo '<input type="hidden" name="verify_purge" value="1"><label>検証パス <input name="path" required placeholder="/test/"></label> <label>パージ専用鍵 <input type="password" autocomplete="new-password" name="purge_key" required></label><p><label><input type="checkbox" name="confirm" required>対象ページの削除と再生成を許可する</label></p>';
