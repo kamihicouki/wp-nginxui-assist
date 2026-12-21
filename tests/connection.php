@@ -1,31 +1,59 @@
 <?php
-if (!defined('WP_CLI') || home_url()!=='https://example.test' || defined('WPCTL_SITES')) exit(1);
+if (!defined('WP_CLI') || home_url()!=='https://example.test') exit(1);
 wp_set_current_user(1);
 global $wpdb;
 $wpdb->query("TRUNCATE TABLE {$wpdb->prefix}wpctl_jobs");
-delete_option('wpctl_config');
-delete_option('wpctl_link');
-function check_link($result,$name) {
-    if (!$result) throw new RuntimeException($name);
-    echo "PASS $name\n";
-}
-$keys=['status'=>bin2hex(random_bytes(32)),'purge'=>bin2hex(random_bytes(32))];
-$data=['ui'=>'https://example.org','endpoint'=>'https://example.org/bridge','credentials'=>json_encode($keys)];
-add_filter('pre_http_request',function($prev,$args,$url)use($keys){
-    if (strpos($url,"https://example.test/")===0) return new WP_Error("blocked");
-    check_link($url==='https://example.org/bridge/status' && $args['headers']['Authorization']==='Bearer '.$keys['status'],'status only');
-    return ['response'=>['code'=>200,'message'=>'OK'],'body'=>'{"domain":"example.test","path":"wpctl/demo/demo.conf","ui":"https://example.org","revision":"ok","purge":true,"pending":false,"mode":"proxy"}'];
+foreach(['wpctl_config','wpctl_direct','wpctl_backup'] as $key)delete_option($key);
+function assert_link($ok,$label){if(!$ok)throw new RuntimeException($label);echo "PASS $label\n";}
+function blocked_link($fn,$label){try{$fn();}catch(InvalidArgumentException $e){echo "PASS $label\n";return;}throw new RuntimeException($label);}
+foreach(['view','config','engineer','restore'] as $cap)wp_get_current_user()->add_cap('wpctl_local_'.$cap);
+$link=['ui'=>'https://example.org','token'=>bin2hex(random_bytes(32))];
+$original="server {\n    server_name example.test;\n    location / {\n        proxy_pass http://backend;\n    }\n}\n";
+$body=$original;$failed=false;$count=0;
+add_filter('pre_http_request',function($prev,$args,$url)use(&$body,&$count,&$failed,$link,$original){
+    if($url==='https://example.test/')return ['response'=>['code'=>$failed && $body!==$original?502:200],'body'=>'','headers'=>[]];
+    if(strpos($url,'https://example.org/api/')!==0)return new WP_Error('isolated');
+    if($args['headers']['Authorization']!=='Bearer '.$link['token'] || $args['redirection']!==0)throw new RuntimeException('auth');
+    $row=['name'=>'demo','filepath'=>'/etc/nginx/sites-available/demo','status'=>'enabled','description'=>'keep'];
+    switch($url){
+        case 'https://example.org/api/sites':$out=['data'=>[$row]];break;
+        case 'https://example.org/api/config?path=sites-available%2Fdemo':$out=$row+['content'=>$body];break;
+        case 'https://example.org/api/sites/demo':
+            $out=$row;
+            if($args['method']==='POST'){
+                $data=json_decode($args['body'],true);
+                if($data['description']!=='keep'||$data['post_action']!=='reload_nginx')throw new RuntimeException('metadata');
+                $count++;$body=$data['content'];
+            }break;
+        default:throw new RuntimeException('route');
+    }
+    return ['response'=>['code'=>200],'body'=>json_encode($out),'headers'=>[]];
 },10,3);
-WPCTL\connect_site($data);
-check_link(WPCTL\cache_ready() && strpos(get_option('wpctl_link'),$keys['status'])===false,'encrypted settings');
-foreach (['path'=>'wpctl/other/other.conf','ui'=>'https://example.org/other'] as $k=>$v) {
-    $before=get_option('wpctl_link');
-    try {WPCTL\connect_site([$k=>$v]+$data); throw new RuntimeException('mismatch accepted');}
-    catch (InvalidArgumentException $e) { check_link($before===get_option('wpctl_link'),'preserve on '.$k.' mismatch'); }
-}
-ob_start(); WPCTL\screen();$view=ob_get_clean();
-check_link(strpos($view,$keys['purge'])===false && strpos($view,'接続を再確認')!==false,'credentials hidden');
-try {WPCTL\connect_site(['endpoint'=>'http://example.org']+$data); throw new RuntimeException('insecure');}
-catch(InvalidArgumentException $e){check_link(WPCTL\cache_ready(),'preserve on failure');}
+WPCTL\connect_site($link);
+assert_link(strpos(get_option('wpctl_direct'),$link['token'])===false,'encrypted');
+$body=str_replace('example.test','example.test other.test',$body);
+blocked_link(function()use($link){WPCTL\connect_site($link);},'shared host');
+$body=$original;
+$fetch=function(){
+    WPCTL\direct_action('status',[]);
+    $s=WPCTL\snapshot(WPCTL\saved_connection());
+    WPCTL\direct_action('preview',['revision'=>$s['rev'],'mode'=>'simple','cache'=>'keep']);
+    return WPCTL\unseal(get_transient('wpctl_diff_1'));
+};
+$p=$fetch();
+ob_start();WPCTL\screen();$html=ob_get_clean();
+assert_link(strpos($html,$link['token'])===false && strpos($html,'検証して反映')!==false,'preview without token');
+$body.="# external\n";
+blocked_link(function()use($p){WPCTL\direct_action('apply',$p);},'stale preview');
+assert_link(!$count,'zero writes');
+$body=$original;
+blocked_link(function()use($body){WPCTL\candidate($body,['mode'=>'raw','raw'=>$body."include other;\n"]);},'reject include');
+WPCTL\direct_action('apply',$fetch());
+assert_link($body!==$original && $count===1,'apply');
+WPCTL\direct_action('restore',['confirm'=>1]);
+assert_link($body===$original && $count===2,'manual restore');
+$failed=true;
+WPCTL\direct_action('apply',$fetch());
+assert_link($body===$original && $count===4,'automatic recovery on 502');
 WPCTL\connect_site(['disconnect'=>1,'confirm'=>1]);
-check_link(!WPCTL\cache_ready(),'disconnect');
+foreach(['view','config','engineer','restore'] as $cap)wp_get_current_user()->remove_cap('wpctl_local_'.$cap);

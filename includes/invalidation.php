@@ -1,0 +1,42 @@
+<?php
+namespace WPCTL;
+defined('ABSPATH') || exit;
+
+// 操作鍵と Nginx UI の管理トークンは用途を分離する。
+function cache_request($path,$key='') {
+    ensure(valid_path($path) && wp_parse_url(home_url(),PHP_URL_SCHEME)==='https');
+    $home=wp_parse_url(home_url());
+    $url='https://'.$home['host'].(isset($home['port'])?':'.$home['port']:'').$path;
+    $args=['redirection'=>0,'timeout'=>10,'cookies'=>[],'limit_response_size'=>2097152];
+    if ($key!=='') {
+        $args['method']='PURGE';
+        $args['headers']=['X-WPCTL-Purge'=>$key];
+    }
+    $r=wp_safe_remote_request($url,$args);
+    $code=wp_remote_retrieve_response_code($r);
+    if ($key!=='') {ensure($code===204);return 'accepted';}
+    ensure($code===200);
+    return strtoupper(trim((string)wp_remote_retrieve_header($r,'X-Cache')));
+}
+function verify_purge($c,$path,$key) {
+    ensure(!empty($c['token']) && preg_match('/^[A-Za-z0-9_-]{32,128}$/D',$key) && $key!==$c['token']);
+    ensure(can_warm($path,config()) && valid_path($path));
+    cache_request($path);
+    ensure(cache_request($path)==='HIT');
+    cache_request($path,$key);
+    ensure(cache_request($path)==='MISS' && cache_request($path)==='HIT');
+    $c['purge_key']=$key;
+    ensure(update_option('wpctl_direct',seal($c),false));
+    return '個別削除後の MISS と再生成後の HIT を確認しました。';
+}
+function invalidate($path) {
+    ensure(valid_path($path));
+    $c=saved_connection();
+    if (!empty($c['purge_key'])) {
+        ensure($c['domain']===site_domain());
+        cache_request($path,$c['purge_key']);
+        return '削除を受理（配信結果は未確認）';
+    }
+    ensure(apply_filters('wpctl_direct_purge',false,$path)===true);
+    return '削除成功';
+}

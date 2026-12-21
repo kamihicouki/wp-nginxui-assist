@@ -7,7 +7,7 @@ function check_ctl($ok, $name) {
 }
 global $wpdb;
 $wpdb->query("TRUNCATE TABLE {$wpdb->prefix}wpctl_jobs");
-define('WPCTL_SITES',['local'=>['endpoint'=>'https://example.org','keys'=>['purge'=>str_repeat('a',32)]],'other'=>[]]);
+add_filter('wpctl_direct_purge','__return_true');
 wp_set_current_user(1);
 $user=wp_get_current_user();
 $user->add_cap('wpctl_local_purge');

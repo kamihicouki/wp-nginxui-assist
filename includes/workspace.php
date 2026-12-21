@@ -3,9 +3,7 @@ namespace WPCTL;
 defined('ABSPATH') || exit;
 
 function cache_ready() {
-    $c=sites()['local'] ?? [];
-    return is_string($c['keys']['purge'] ?? null) && strlen($c['keys']['purge'])>=32
-        && wp_parse_url($c['endpoint'] ?? '',PHP_URL_SCHEME)==='https';
+    return !empty(saved_connection()['purge_key']) || (bool)has_filter('wpctl_direct_purge');
 }
 
 // テーマや他のプラグインからも使える。呼び出し元で操作権限を検証する。
@@ -31,8 +29,8 @@ add_action('admin_bar_menu',__NAMESPACE__.'\\toolbar',999);
 function workspace_assets($hook) {
     if ($hook!=='toplevel_page_wpctl') return;
     $base=plugin_dir_url(dirname(__DIR__).'/wp-nginxui-ctl.php');
-    wp_enqueue_style('wpctl',$base.'assets/admin.css',[],'0.6.0');
-    wp_enqueue_script('wpctl',$base.'assets/admin.js',[],'0.6.0',true);
+    wp_enqueue_style('wpctl',$base.'assets/admin.css',[],'0.7.0');
+    wp_enqueue_script('wpctl',$base.'assets/admin.js',[],'0.7.0',true);
 }
 add_action('admin_enqueue_scripts',__NAMESPACE__.'\\workspace_assets');
 
@@ -48,7 +46,7 @@ function workspace_header($id,$ops) {
     if (in_array('connect',$ops,true)) $tabs['link']='接続設定';
     if (in_array('permissions',$ops,true)) $tabs['access']='権限設定';
     echo '<section class="wc-site"><div class="wc-head"><h2>'.esc_html($local?wp_parse_url(home_url(),PHP_URL_HOST):$id).'</h2>';
-    if ($local && array_intersect(['draft','purge','monitor'],$ops)) echo '<span class="wc-state">'.($ready?'連携先を設定済み':(!empty(sites()[$id]['keys']['status'])?'接続済み・パージ未設定':'連携先が未設定')).'</span>';
+    if ($local && array_intersect(['draft','purge','monitor'],$ops)) echo '<span class="wc-state">'.($ready?'連携先を設定済み':(saved_connection()?'接続済み・パージ未設定':'連携先が未設定')).'</span>';
     echo '</div><nav aria-label="操作メニュー">';
     foreach ($tabs as $slug=>$title) echo '<a href="#wc-'.esc_attr($id.'-'.$slug).'">'.esc_html($title).'</a>';
     echo '</nav>';
@@ -67,7 +65,7 @@ function workspace_header($id,$ops) {
         metric('失敗',(int)$counts->failed.' 件');
     }
     echo '</div>';
-    if (!$ready) echo '<div class="wc-guide"><h3>キャッシュ更新を始めるには</h3><p>「接続設定」で連携サービスの URL と操作鍵を登録します。設定が表示されない場合は管理者に依頼してください。接続するまでサーバーへの削除依頼は送信されません。</p><a href="https://github.com/kamihicouki/wp-nginxui-ctl/blob/main/README.ja.md" target="_blank" rel="noopener noreferrer">接続手順を開く ↗</a></div>';
+    if (!$ready) echo '<div class="wc-guide"><h3>キャッシュ更新を始めるには</h3><p>「接続設定」で Nginx UI を登録します。個別削除が使えない場合は期限切れまで古い内容が残ります。</p><a href="https://github.com/kamihicouki/wp-nginxui-ctl/blob/main/README.ja.md" target="_blank" rel="noopener noreferrer">接続手順を開く ↗</a></div>';
     if (permitted($id,'draft')) {
         echo '<h3>投稿を保存すると、どこが更新されますか？</h3><p>投稿 ID を指定すると、対象ページと処理内容を確認できます。試算ではキャッシュを変更しません。</p>';
         form($id,'test');
