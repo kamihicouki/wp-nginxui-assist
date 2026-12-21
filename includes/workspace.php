@@ -31,8 +31,8 @@ add_action('admin_bar_menu',__NAMESPACE__.'\\toolbar',999);
 function workspace_assets($hook) {
     if ($hook!=='toplevel_page_wpctl') return;
     $base=plugin_dir_url(dirname(__DIR__).'/wp-nginxui-ctl.php');
-    wp_enqueue_style('wpctl',$base.'assets/admin.css',[],'0.4.0');
-    wp_enqueue_script('wpctl',$base.'assets/admin.js',[],'0.4.0',true);
+    wp_enqueue_style('wpctl',$base.'assets/admin.css',[],'0.5.0');
+    wp_enqueue_script('wpctl',$base.'assets/admin.js',[],'0.5.0',true);
 }
 add_action('admin_enqueue_scripts',__NAMESPACE__.'\\workspace_assets');
 
@@ -45,6 +45,7 @@ function workspace_header($id,$ops) {
     if (in_array('draft',$ops,true)) $tabs['rules']='更新ルール';
     if (in_array('monitor',$ops,true)) $tabs['history']='処理履歴';
     if (array_intersect($ops,array_merge(['preview','status','open','purge_all'],array_keys(resources())))) $tabs['server']='サーバー管理';
+    if (in_array('connect',$ops,true)) $tabs['link']='接続設定';
     if (in_array('permissions',$ops,true)) $tabs['access']='権限設定';
     echo '<section class="wc-site"><div class="wc-head"><h2>'.esc_html($local?wp_parse_url(home_url(),PHP_URL_HOST):$id).'</h2>';
     if ($local && array_intersect(['draft','purge','monitor'],$ops)) echo '<span class="wc-state">'.($ready?'連携先を設定済み':'連携先が未設定').'</span>';
@@ -66,7 +67,7 @@ function workspace_header($id,$ops) {
         metric('失敗',(int)$counts->failed.' 件');
     }
     echo '</div>';
-    if (!$ready) echo '<div class="wc-guide"><h3>キャッシュ更新を始めるには</h3><p>サーバー管理者に連携サービスの設置と、接続先・操作鍵の設定を依頼してください。接続するまでサーバーへの削除依頼は送信されません。</p><a href="https://github.com/kamihicouki/wp-nginxui-ctl/blob/main/README.ja.md" target="_blank" rel="noopener noreferrer">接続手順を開く ↗</a></div>';
+    if (!$ready) echo '<div class="wc-guide"><h3>キャッシュ更新を始めるには</h3><p>「接続設定」で連携サービスの URL と操作鍵を登録します。設定が表示されない場合は管理者に依頼してください。接続するまでサーバーへの削除依頼は送信されません。</p><a href="https://github.com/kamihicouki/wp-nginxui-ctl/blob/main/README.ja.md" target="_blank" rel="noopener noreferrer">接続手順を開く ↗</a></div>';
     if (permitted($id,'draft')) {
         echo '<h3>投稿を保存すると、どこが更新されますか？</h3><p>投稿 ID を指定すると、対象ページと処理内容を確認できます。試算ではキャッシュを変更しません。</p>';
         form($id,'test');

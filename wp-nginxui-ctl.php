@@ -2,7 +2,7 @@
 /**
  * Plugin Name: wp-nginxui-ctl
  * Description: Site-scoped Nginx UI controls and portable WordPress cache rules.
- * Version: 0.4.0
+ * Version: 0.5.0
  * Requires PHP: 7.4
  * Requires at least: 5.9
  * License: GPL-2.0-or-later
@@ -12,12 +12,14 @@ namespace WPCTL;
 defined('ABSPATH') || exit;
 require_once __DIR__.'/includes/rules.php';
 require_once __DIR__.'/includes/jobs.php';
+require_once __DIR__.'/includes/connection.php';
+require_once __DIR__.'/includes/guidance.php';
 require_once __DIR__.'/includes/admin.php';
 require_once __DIR__.'/includes/workspace.php';
 require_once __DIR__.'/includes/operations.php';
 
 function sites() {
-    return defined('WPCTL_SITES') && is_array(WPCTL_SITES) ? WPCTL_SITES : ['local'=>[]];
+    return defined('WPCTL_SITES') && is_array(WPCTL_SITES) ? WPCTL_SITES : ['local'=>saved_connection()];
 }
 
 function allowed($site, $operation) {
@@ -26,7 +28,10 @@ function allowed($site, $operation) {
 }
 
 function call_agent($site, $op, $payload = []) {
-    $cfg = sites()[$site] ?? [];
+    return agent_request(sites()[$site] ?? [],$op,$payload);
+}
+
+function agent_request($cfg,$op,$payload) {
     $key = $cfg['keys'][$op] ?? '';
     $base = $cfg['endpoint'] ?? '';
     ensure(is_string($key) && strlen($key) >= 32 && wp_parse_url($base,PHP_URL_SCHEME) === 'https');

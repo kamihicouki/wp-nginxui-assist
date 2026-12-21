@@ -91,3 +91,7 @@ ob_start();
 WPCTL\operation_result('local','test',wp_json_encode(['/sample/'=>['priority'=>3,'action'=>'later']]));
 $view=ob_get_clean();
 check_ctl(strpos($view,'削除後5分')!==false,'readable plan');
+
+$rule=['type'=>'post','event'=>'post','selected'=>['home','self'],'targets'=>'related:prices, tax:genre','priority'=>'60','action'=>'now'];
+$edited=WPCTL\from_editor(['rule'=>[$rule]]);
+check_ctl($edited['rules'][0]['targets']===['home','self','related:prices','tax:genre'],'guided and advanced targets');

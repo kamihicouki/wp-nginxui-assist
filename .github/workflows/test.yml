@@ -38,4 +38,5 @@ jobs:
           wp rewrite structure '/%postname%/'
           ln -s "$GITHUB_WORKSPACE" wp-content/plugins/wp-nginxui-ctl
           wp plugin activate wp-nginxui-ctl
+          wp eval-file "$GITHUB_WORKSPACE/tests/connection.php"
           wp eval-file "$GITHUB_WORKSPACE/tests/wordpress.php"

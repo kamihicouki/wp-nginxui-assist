@@ -18,3 +18,28 @@ document.querySelectorAll('.wpctl .wc-site').forEach(site => {
         select(a);
     }));
 });
+document.querySelectorAll('.wpctl .wc-help button').forEach(button => {
+    const close = () => button.setAttribute('aria-expanded', 'false');
+    button.addEventListener('click', () => button.setAttribute('aria-expanded', String(button.getAttribute('aria-expanded') !== 'true')));
+    button.addEventListener('blur', close);
+    button.addEventListener('keydown', e => { if (e.key === 'Escape') close(); });
+});
+document.querySelectorAll('.wpctl .wc-rule').forEach(rule => {
+    const form = rule.closest('form');
+    const field = name => rule.querySelector('[name$="[' + name + ']"]');
+    const refresh = () => {
+        const targets = [...rule.querySelectorAll('fieldset input:checked')].map(input => input.parentElement.textContent.trim());
+        if (field('targets').value.trim()) targets.push(field('targets').value.trim());
+        const effect = rule.querySelector('.wc-effect');
+        const action = form.elements.warm.checked ? field('action').selectedOptions[0].textContent : '削除のみ';
+        effect.textContent = field('remove')?.checked ? '保存すると、このルールを削除します。' :
+            !field('type').value ? '投稿タイプを選ぶとルールを追加できます。' :
+            !targets.length ? '更新したいページを選んでください。' :
+            (form.elements.enabled.checked ? '自動更新時' : '現在、自動更新は停止中です。有効にした場合') + ' ／ ' +
+            targets.join('、') + ' → ' + action;
+    };
+    rule.addEventListener('input', refresh);
+    form.elements.warm.addEventListener('change', refresh);
+    form.elements.enabled.addEventListener('change', refresh);
+    refresh();
+});
