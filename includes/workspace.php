@@ -31,8 +31,8 @@ add_action('admin_bar_menu',__NAMESPACE__.'\\toolbar',999);
 function workspace_assets($hook) {
     if ($hook!=='toplevel_page_wpctl') return;
     $base=plugin_dir_url(dirname(__DIR__).'/wp-nginxui-ctl.php');
-    wp_enqueue_style('wpctl',$base.'assets/admin.css',[],'0.5.0');
-    wp_enqueue_script('wpctl',$base.'assets/admin.js',[],'0.5.0',true);
+    wp_enqueue_style('wpctl',$base.'assets/admin.css',[],'0.6.0');
+    wp_enqueue_script('wpctl',$base.'assets/admin.js',[],'0.6.0',true);
 }
 add_action('admin_enqueue_scripts',__NAMESPACE__.'\\workspace_assets');
 
@@ -48,7 +48,7 @@ function workspace_header($id,$ops) {
     if (in_array('connect',$ops,true)) $tabs['link']='接続設定';
     if (in_array('permissions',$ops,true)) $tabs['access']='権限設定';
     echo '<section class="wc-site"><div class="wc-head"><h2>'.esc_html($local?wp_parse_url(home_url(),PHP_URL_HOST):$id).'</h2>';
-    if ($local && array_intersect(['draft','purge','monitor'],$ops)) echo '<span class="wc-state">'.($ready?'連携先を設定済み':'連携先が未設定').'</span>';
+    if ($local && array_intersect(['draft','purge','monitor'],$ops)) echo '<span class="wc-state">'.($ready?'連携先を設定済み':(!empty(sites()[$id]['keys']['status'])?'接続済み・パージ未設定':'連携先が未設定')).'</span>';
     echo '</div><nav aria-label="操作メニュー">';
     foreach ($tabs as $slug=>$title) echo '<a href="#wc-'.esc_attr($id.'-'.$slug).'">'.esc_html($title).'</a>';
     echo '</nav>';

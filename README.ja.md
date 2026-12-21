@@ -19,7 +19,7 @@ WordPress 5.9 以上、PHP 7.4 以上の単一サイトを対象とします。�
 
 ## 接続と権限
 
-[連携サービス](agent/README.md)を Nginx 側に設置します。WordPress 側はプラグインをインストールできる管理者が「Nginx UI → 接続設定」で管理画面と連携サービスの HTTPS URL を入力し、連携サービスの keys の中身を JSON 形式で貼り付けます。status と purge に別々の32文字以上の鍵が必要です。Nginx UI のトークンはサーバー側だけに保管します。
+[連携サービス](agent/README.md)を Nginx 側に設置します。WordPress 側はプラグインをインストールできる管理者が「Nginx UI → 接続設定」で管理画面と連携サービスの HTTPS URL を入力し、連携サービスの keys の中身を JSON 形式で貼り付けます。状態確認には status、設定変更には preview と apply、個別削除には purge を用意します。鍵は操作ごとに異なる32文字以上の値です。連携サービスの domain をサイトのホスト名、ui を Nginx UI の管理画面 URL に設定します。設定ファイルは wpctl/サイトID/サイトID.conf に固定されます。管理画面のファイル指定は照合用です。Nginx の共通設定は編集できません。Nginx UI のトークンはサーバー側だけに保管します。
 
 「接続を確認して保存」で状態を取得します。パージは実行しません。鍵は PHP の sodium で暗号化して保存します。サイト URL や WordPress 認証キーを変更したら再設定してください。WordPress の設定ファイル編集や環境変数は不要です。既存の WPCTL_SITES 定義がある場合はそちらが優先され、接続フォームは非表示です。
 

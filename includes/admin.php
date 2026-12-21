@@ -16,6 +16,7 @@ function permitted($site, $op) {
     if (isset(resources()[$op])) return !empty(sites()[$site]['keys'][$op]) && allowed($site,$op);
     if (in_array($op,['draft','save','test','export','purge','batch','retry'],true) && $site !== 'local') return false;
     if (in_array($op,['status','preview','apply','purge','purge_all'],true) && empty(sites()[$site]['keys'][$op])) return false;
+    if ($op === 'open' && !empty(sites()[$site]['domain'])) return false;
     if ($op === 'open' && empty(sites()[$site]['links']) && empty(sites()[$site]['ui'])) return false;
     $caps = ['draft'=>'rules','save'=>'rules','test'=>'rules','export'=>'rules','status'=>'view',
         'preview'=>'config','apply'=>'config','purge'=>'purge','batch'=>'purge','retry'=>'purge',
@@ -98,7 +99,8 @@ function screen() {
         if (permitted($id,'monitor')) { panel($id,'history'); monitor(); echo '</div>'; }
         if (array_intersect($ops,array_merge(['open','preview','status','purge_all'],array_keys(resources())))) {
             panel($id,'server');
-            echo '<h3>サーバー管理</h3><p>一覧には同じサーバーの他サイトの情報も含まれます。設定反映時には Nginx 全体を再読み込みします。</p>';
+            if (!empty($cfg['domain'])) echo '<h3>'.esc_html($cfg['domain']).' のキャッシュ設定</h3><p>変更先は <code>'.esc_html($cfg['path']).'</code> のみです。反映時に Nginx 全体が再読み込みされます。</p>';
+            else echo '<h3>サーバー管理</h3><p>一覧には同じサーバーの他サイトの情報も含まれます。設定反映時には Nginx 全体を再読み込みします。</p>';
             if (permitted($id,'open')) {
                 $links=$cfg['links'] ?? [];
                 if (!empty($cfg['ui'])) {
@@ -142,10 +144,15 @@ function screen() {
             }
             if (permitted($id,'preview')) {
                 $p = config()['policy'];
+                if (!empty($cfg['domain'])) {
+                    $p['mode']=$cfg['mode'];
+                    if (!empty($cfg['minutes'])) $p['minutes']=$cfg['minutes'];
+                    if (empty($cfg['keys']['purge'])) echo '<p>個別削除は未接続です。保存期間の設定だけではキャッシュは有効になりません。</p>';
+                }
                 echo '<h3>キャッシュ設定</h3>';
                 form($id,'preview');
                 echo '<select name="mode">';
-                foreach (['proxy','fastcgi'] as $mode) echo '<option '.selected($mode,$p['mode'],false).'>'.$mode.'</option>';
+                foreach (!empty($cfg['domain'])?[$cfg['mode']]:['proxy','fastcgi'] as $mode) echo '<option '.selected($mode,$p['mode'],false).'>'.$mode.'</option>';
                 echo '</select> <input type="number" name="minutes" min="1" max="1440" value="'.(int)$p['minutes'].'"> 分　除外パス（1行ずつ）<br><textarea name="exclude">'.esc_textarea(implode("\n",$p['exclude'])).'</textarea> ';
                 button('変更前と変更後を確認');
                 $draft = get_transient('wpctl_preview_'.$id.'_'.get_current_user_id());
@@ -245,14 +252,26 @@ function execute($site,$op,$data) {
             ensure(isset($result['revision'],$result['before'],$result['after']));
             $p['revision'] = $result['revision'];
             $p['proposed'] = hash('sha256',$result['after']);
-            set_transient($preview_key,['key'=>wp_generate_uuid4(),'policy'=>$p,
+            set_transient($preview_key,['key'=>wp_generate_uuid4(),'policy'=>$p,'link'=>hash('sha256',serialize(sites()[$site])),
                 'diff'=>"変更前\n".$result['before']."\n変更後\n".$result['after']],600);
             return '対象サイトと差分を確認してください。';
         case 'apply':
             $draft = get_transient($preview_key);
-            ensure($draft && $draft['key'] === $data['key']);
+            ensure($draft && $draft['key'] === $data['key'] && ($draft['link']??'')===hash('sha256',serialize(sites()[$site])));
             delete_transient($preview_key);
-            return call_agent($site,$op,$draft['policy']);
+            $result=call_agent($site,$op,$draft['policy']);
+            if (!empty(sites()[$site]['domain']) && in_array($result['status']??'',['applied','unchanged'],true)) {
+                $actual=call_agent($site,'status');
+                ensure(($actual['revision']??'')===$draft['policy']['proposed']);
+                $cfg=sites()[$site];
+                if (!defined('WPCTL_SITES') && $draft['link']===hash('sha256',serialize($cfg))) {
+                    $cfg['minutes']=(int)$actual['minutes'];
+                    $cfg['checked']=time();
+                    store_connection($cfg);
+                }
+                return '設定ファイルを再取得して一致を確認しました。保存期間は '.(int)$actual['minutes'].' 分です。';
+            }
+            return $result;
         case 'status':
             return call_agent($site,$op);
     }
@@ -268,7 +287,7 @@ function submit() {
     try {
         $result = execute($site,$op,$data);
     } catch (\Throwable $e) {
-        $result = $op==='connect' ? '接続を確認できません。URL、鍵、未完了の処理、自動更新の状態を確認してください。' : '入力、接続、権限、最新状態を確認してください。反映結果が不明な場合は状態確認を行ってください。';
+        $result = $op==='connect' ? '接続を確認できません。ドメイン、設定ファイル、管理画面 URL、連携サービスの URL・鍵、未完了の処理、自動更新の状態を確認してください。' : '入力、接続、権限、最新状態を確認してください。反映結果が不明な場合は状態確認を行ってください。';
     }
     set_transient('wpctl_result_'.get_current_user_id(),[$site,$op,is_string($result) ? $result : pretty($result)],120);
     $tab=['connect'=>'link','draft'=>'rules','save'=>'rules','permissions'=>'access','test'=>'home','purge'=>'home','retry'=>'home','batch'=>'home'][$op] ?? 'server';

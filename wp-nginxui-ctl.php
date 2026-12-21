@@ -2,7 +2,7 @@
 /**
  * Plugin Name: wp-nginxui-ctl
  * Description: Site-scoped Nginx UI controls and portable WordPress cache rules.
- * Version: 0.5.0
+ * Version: 0.6.0
  * Requires PHP: 7.4
  * Requires at least: 5.9
  * License: GPL-2.0-or-later
@@ -32,6 +32,11 @@ function call_agent($site, $op, $payload = []) {
 }
 
 function agent_request($cfg,$op,$payload) {
+    if (!empty($cfg['domain'])) {
+        ensure($cfg['domain']===site_domain() && in_array($op,['status','preview','apply','purge'],true));
+        $payload['_domain']=$cfg['domain'];
+        $payload['_path']=$cfg['path'];
+    }
     $key = $cfg['keys'][$op] ?? '';
     $base = $cfg['endpoint'] ?? '';
     ensure(is_string($key) && strlen($key) >= 32 && wp_parse_url($base,PHP_URL_SCHEME) === 'https');

@@ -2,6 +2,8 @@
   "port": 9081,
   "api": "http://127.0.0.1:9000/api",
   "token": "",
+  "domain": "example.org",
+  "ui": "https://admin.example.org",
   "site": "example",
   "mode": "proxy",
   "journal": "/var/lib/wpctl/example.json",

@@ -76,7 +76,16 @@ class Site:
             raise ValueError("Use local or HTTPS API")
         if not re.fullmatch(r"[a-zA-Z0-9_-]+", cfg["site"]):
             raise ValueError("Invalid site")
-        self.path = "wpctl/" + cfg["site"] + ".conf"
+        self.domain = cfg.get("domain", "")
+        if "domain" in cfg:
+            if not re.fullmatch(r"(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9-]{2,63}", self.domain):
+                raise ValueError("Invalid domain")
+            ui = urlsplit(cfg["ui"])
+            if ui.scheme != "https" or not ui.hostname or ui.username or ui.query or ui.fragment:
+                raise ValueError("Invalid UI address")
+            if cfg.get("server_admin") or set(cfg["keys"]) - {"status","preview","apply","purge"}:
+                raise ValueError("Site scope only")
+        self.path = "wpctl/" + (cfg["site"] + "/" if self.domain else "") + cfg["site"] + ".conf"
 
     def api(self, route, body=None):
         return fetch(self.cfg["api"].rstrip("/") + "/" + route, body, self.cfg["token"])
@@ -260,10 +269,17 @@ class Site:
         return {"resource": op, "page": page, "items": items}
 
     def run(self, op, data):
+        if self.domain:
+            data = dict(data)
+            if op != "status" and (data.pop("_domain", None) != self.domain or data.pop("_path", None) != self.path
+                                   or op not in ("preview","apply","purge")):
+                raise ValueError("Site mismatch")
         if op in ("sites", "certificates", "logs", "upstreams", "nodes", "log_report", "upstream_preview", "renewal"):
             return self.inventory(op, data)
         if op == "status":
-            return {"revision": revision(self.read()), "pending": self.backup.exists(),
+            content = self.read()
+            ttl = re.search(r"^(?:proxy|fastcgi)_cache_valid 200 ([0-9]+)m;$", content, re.M)
+            return {"minutes": int(ttl.group(1)) if ttl else None, "ui": self.cfg.get("ui","").rstrip("/"), "domain": self.domain, "path": self.path, "revision": revision(content), "pending": self.backup.exists(),
                     "purge": bool(self.cfg.get("purge")), "mode": self.cfg["mode"]}
         if self.backup.exists():
             raise RuntimeError("Unresolved previous change")
