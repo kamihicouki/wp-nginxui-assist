@@ -23,6 +23,33 @@ CONF;
     return str_replace('TICKETS',ticket_dir(),$rule);
 }
 
+// Apache の設定はデプロイ元で管理し、プラグインからは変更しない。
+function apache_rule_issue($file) {
+    if (!is_file($file) || !is_readable($file)) return '.htaccess を読み取れません。';
+    $text=@file_get_contents($file);
+    if ($text===false) return '.htaccess を読み取れません。';
+    $text=str_replace("\r\n","\n",$text);
+    if (!preg_match('/^\h*AuthType\h+Basic\h*$/mi',$text) ||
+        !preg_match('/^\h*AuthUserFile\h+\S+/mi',$text)) return 'Basic 認証の設定が不足しています。';
+    if (stripos($text,'X-WPCTL-Warm')===false) return '再生成用の認証設定がありません。';
+    try { $rule=apache_rule(); }
+    catch (\InvalidArgumentException $e) { return '認証用ディレクトリのパスを確認できません。'; }
+    if (substr_count("\n".$text."\n","\n".$rule."\n")!==1 ||
+        preg_match('/^\h*Require\h+/mi',str_replace($rule,'',$text))) {
+        return '再生成用の認証設定が推奨設定と一致しません。';
+    }
+    return '';
+}
+
+function background_notice() {
+    if (!current_user_can('manage_options') || !background_active()) return;
+    $issue=apache_rule_issue(ABSPATH.'.htaccess');
+    if (!$issue) return;
+    echo '<div class="notice notice-warning"><p><strong>wp-nginxui-ctl</strong> '.
+        esc_html($issue).' バックグラウンド生成に失敗する可能性があります。Nginx UI の「接続設定」で認証設定を照合し、デプロイ元を修正してください。</p></div>';
+}
+add_action('admin_notices',__NAMESPACE__.'\\background_notice');
+
 function ticket_request($path,$encoding) {
     ensure(can_warm($path,config()) && !preg_match('/[.%]/',$path) && strpos($path,'//')===false);
     ensure(home_url()==='https://'.site_domain());
@@ -98,7 +125,11 @@ function setup_background($c,$data) {
 function background_panel() {
     echo '<h3>管理画面を閉じた後の事前生成</h3>';
     if (background_active()) {
-        echo '<p>サーバーでの事前生成が有効です。実行結果は更新履歴で確認できます。</p>';
+        $issue=apache_rule_issue(ABSPATH.'.htaccess');
+        if ($issue) {
+            if (!preg_match('~^/[a-zA-Z0-9_./-]+$~D',dirname(__DIR__,3))) echo '<p>'.esc_html($issue).'</p>';
+            else echo '<p>'.esc_html($issue).'</p><details><summary>推奨する認証設定を表示</summary><pre>'.esc_html(apache_rule()).'</pre></details>';
+        } else echo '<p>サーバーでの事前生成が有効です。実行結果は更新履歴で確認できます。</p>';
         form('local','connect');
         echo '<input type="hidden" name="background" value="disable">';
         button('ブラウザでの生成に戻す');
