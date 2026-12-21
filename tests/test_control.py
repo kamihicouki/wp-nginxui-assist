@@ -18,9 +18,27 @@ class ControlTests(unittest.TestCase):
 
     def api(self, route, data=None):
         if data:
-            self.assertEqual(data['path'], 'wpctl/demo.conf')
+            self.assertIn(data['path'], ['wpctl/demo.conf','wpctl/demo/demo.conf'])
             self.text = data['content']
         return {'content': self.text}
+
+    def test_domain_scope(self):
+        cfg=dict(self.site.cfg,domain="example.test",ui="https://panel.example.test",keys={})
+        site=Site(cfg)
+        site.api=self.api
+        site.healthy=lambda: True
+        status=site.run("status",{})
+        self.assertEqual(status["path"],"wpctl/demo/demo.conf")
+        payload=dict(self.policy,_domain=status["domain"],_path=status["path"])
+        for change in [{"_domain":"www.example.test"},{"_path":"nginx.conf"}]:
+            with self.assertRaises(ValueError):
+                site.run("apply",{**payload,**change})
+        with self.assertRaises(ValueError):
+            Site(dict(cfg,server_admin=True))
+        with self.assertRaises(ValueError):
+            site.run("renewal",payload)
+        self.assertEqual(self.old,self.text)
+        self.assertEqual(site.run("apply",payload)["status"],"applied")
 
     def test_apply(self):
         self.assertEqual(self.site.run('preview', self.policy)['before'], self.old)
