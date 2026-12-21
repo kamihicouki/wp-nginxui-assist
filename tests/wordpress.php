@@ -53,3 +53,31 @@ check_ctl(!WPCTL\can_warm('/form/step/',$edited) && WPCTL\can_warm('/article/',$
 foreach (['/contact/','/inquiry','/application/step','/wp-json/contact-form-7/','/sub/wp-admin/admin-ajax.php'] as $path)
     check_ctl(!WPCTL\can_warm($path,WPCTL\defaults()),'default exclusion '.$path);
 check_ctl(strpos($html,'name="exclude"')!==false,'exclusion editor');
+check_ctl(WPCTL\permitted('local','permissions') && !WPCTL\permitted('ghost','permissions'),'role management scope');
+list($roles,$caps)=WPCTL\role_scope('local');
+$grants=[];
+foreach ($roles as $slug=>$role) foreach ($caps as $key=>$label)
+    if (!empty($role['capabilities']['wpctl_local_'.$key])) $grants[$slug][$key]='1';
+$save=['complete'=>WPCTL\role_revision('local',$roles,$caps),'grant'=>$grants];
+$save['grant']['editor']['monitor']='1';
+$save['grant']['editor']['manage_options']='1';
+WPCTL\save_permissions('local',$save);
+check_ctl(get_role('editor')->has_cap('wpctl_local_monitor') && !get_role('editor')->has_cap('manage_options') && !get_role('editor')->has_cap('wpctl_other_monitor'),'role isolation');
+try { WPCTL\save_permissions('local',$save); throw new RuntimeException('stale save'); }
+catch (InvalidArgumentException $e) { check_ctl(true,'stale role form refused'); }
+list($roles,$caps)=WPCTL\role_scope('local');
+WPCTL\save_permissions('local',['grant'=>$grants,'complete'=>WPCTL\role_revision('local',$roles,$caps)]);
+check_ctl(!get_role('editor')->has_cap('wpctl_local_monitor'),'revoke');
+check_ctl(count(get_option('wpctl_history'))>=3,'cache history');
+$user->add_cap('wpctl_local_monitor');
+ob_start(); WPCTL\screen(); $html=ob_get_clean();
+check_ctl(strpos($html,'更新履歴')!==false && strpos($html,'削除成功')!==false,'monitor');
+$user->remove_cap('wpctl_local_monitor');
+ob_start();
+WPCTL\operation_result('local','certificates',wp_json_encode(['items'=>[['id'=>5,'name'=>'<script>','days_left'=>12]]]));
+$summary=ob_get_clean();
+check_ctl(strpos($summary,'残り 12 日')!==false && strpos($summary,'<script>')===false,'safe resource summary');
+ob_start();
+WPCTL\operation_result('local','log_report',wp_json_encode(['kind'=>'access','page'=>1,'lines'=>8,'counts'=>['POST 500'=>2]]));
+$summary=ob_get_clean();
+check_ctl(strpos($summary,'POST 500')!==false,'log summary');

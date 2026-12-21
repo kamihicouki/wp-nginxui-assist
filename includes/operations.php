@@ -1,0 +1,129 @@
+<?php
+namespace WPCTL;
+defined('ABSPATH') || exit;
+
+function capabilities() {
+    return [
+        'view'=>'接続状態','config'=>'設定の検証・反映','rules'=>'ルール編集・移行',
+        'purge'=>'個別削除・再生成・再試行','purge_all'=>'全削除','monitor'=>'更新履歴・キュー',
+        'open'=>'Nginx UI へのリンク',
+    ] + resources();
+}
+
+// ロールを編集できる管理者だけが委任先を変更できる。
+function manage_roles() {
+    return current_user_can('manage_options') && current_user_can('promote_users') && is_super_admin();
+}
+
+function role_scope($site) {
+    require_once ABSPATH.'wp-admin/includes/user.php';
+    $caps = capabilities();
+    if ($site !== 'local') unset($caps['rules'],$caps['purge'],$caps['monitor']);
+    return [get_editable_roles(),$caps];
+}
+
+function permissions_panel($site) {
+    list($roles,$caps) = role_scope($site);
+    echo '<details><summary>サイト別・機能別の権限</summary><p>管理 API の一覧には他サイトの情報も含まれます。信頼できる運用担当者だけに付与してください。ユーザー個別の設定は維持します。</p>';
+    form($site,'permissions');
+    echo '<div style="overflow:auto"><table class="widefat striped"><thead><tr><th>機能</th>';
+    foreach ($roles as $role) echo '<th>'.esc_html(translate_user_role($role['name'])).'</th>';
+    echo '</tr></thead><tbody>';
+    foreach ($caps as $key=>$label) {
+        echo '<tr><th>'.esc_html($label).'</th>';
+        foreach ($roles as $slug=>$role) {
+            $checked = !empty($role['capabilities']['wpctl_'.$site.'_'.$key]);
+            echo '<td><input type="checkbox" aria-label="'.esc_attr($slug.' '.$label).'" name="grant['.esc_attr($slug).']['.esc_attr($key).']" value="1" '.checked($checked,true,false).'></td>';
+        }
+        echo '</tr>';
+    }
+    echo '</tbody></table></div><input type="hidden" name="complete" value="'.esc_attr(role_revision($site,$roles,$caps)).'">';
+    button('このサイトの権限を保存');
+    echo '</details>';
+}
+
+function role_revision($site,$roles,$caps) {
+    $values=[];
+    foreach ($roles as $slug=>$role) foreach ($caps as $key=>$label)
+        $values[$slug][$key]=!empty($role['capabilities']['wpctl_'.$site.'_'.$key]);
+    return hash('sha256',wp_json_encode($values));
+}
+
+function save_permissions($site,$data) {
+    ensure(manage_roles() && isset(sites()[$site]));
+    list($roles,$caps) = role_scope($site);
+    ensure(($data['complete'] ?? '') === role_revision($site,$roles,$caps));
+    foreach ($roles as $slug=>$role) {
+        $target = get_role($slug);
+        foreach ($caps as $key=>$label) {
+            $cap = 'wpctl_'.$site.'_'.$key;
+            $grant = ($data['grant'][$slug][$key] ?? '') === '1';
+            if ($grant === !empty($role['capabilities'][$cap])) continue;
+            if ($grant) $target->add_cap($cap);
+            else $target->remove_cap($cap);
+        }
+    }
+    return '権限を保存しました。';
+}
+
+// キュー処理は排他ロック内で実行。本文、トークン、接続先は記録しない。
+function record_job($job,$status) {
+    $rows = get_option('wpctl_history',[]);
+    array_unshift($rows,[time(),$job->path,$job->phase,(int)$job->attempts+1,$status]);
+    update_option('wpctl_history',array_slice($rows,0,100),false);
+}
+
+function monitor() {
+    global $wpdb;
+    $table = $wpdb->prefix.'wpctl_jobs';
+    $pending = $wpdb->get_results("SELECT due,path,phase,attempts FROM $table ORDER BY attempts DESC,due LIMIT 50",ARRAY_N);
+    $history = get_option('wpctl_history',[]);
+    $next = wp_next_scheduled('wpctl_tick');
+    echo '<h3>キャッシュ監視</h3><p>次回の実行予定 '.esc_html($next ? wp_date('Y-m-d H:i:s',$next) : 'なし').'</p>';
+    foreach (['待機・失敗（最大50件）'=>$pending,'更新履歴（直近100件）'=>$history] as $title=>$items) {
+        echo '<details><summary>'.esc_html($title).' '.count($items).'件</summary>';
+        echo '<table class="widefat striped"><thead><tr><th>日時</th><th>パス</th><th>処理</th><th>試行数</th><th>状態</th></tr></thead><tbody>';
+        foreach ($items as $row) {
+            $row[0]=wp_date('Y-m-d H:i:s',(int)$row[0]);
+            $row[4]=$row[4] ?? ($row[3]>=5 ? '失敗' : ($next ? '待機' : '予約なし'));
+            echo '<tr><td>'.implode('</td><td>',array_map('esc_html',$row)).'</td></tr>';
+        }
+        echo '</tbody></table></details>';
+    }
+}
+
+function operation_result($site,$op,$text) {
+    $data=json_decode($text,true);
+    echo '<h2>'.esc_html($site.' ／ '.(resources()[$op] ?? $op)).'</h2>';
+    $notice=[
+        'applied'=>'設定を反映しました。','unchanged'=>'設定に変更はありません。',
+        'rolled_back'=>'異常を検知し旧設定に戻しました。',
+        'rejected'=>'操作が拒否されました。権限、対象、連携サービスのログを確認してください。',
+        'recovery_required'=>'復旧が未完了です。追加変更を止め、サーバー側の復旧記録を確認してください。',
+    ];
+    $status=$data['status'] ?? '';
+    if (is_string($status) && isset($notice[$status])) {
+        $class=in_array($status,['applied','unchanged'],true)?'notice-success':'notice-error';
+        echo '<div class="notice '.$class.'"><p>'.esc_html($notice[$status]).'</p></div>';
+    }
+    if (isset($data['counts'],$data['lines']) && $op==='log_report') {
+        echo '<p>'.esc_html($data['kind']).' ／ '.(int)$data['lines'].' 行（ページ '.(int)$data['page'].'）</p>';
+        echo '<table class="widefat striped"><thead><tr><th>分類</th><th>件数</th></tr></thead><tbody>';
+        foreach ($data['counts'] as $key=>$value)
+            echo '<tr><td>'.esc_html($key).'</td><td>'.(int)$value.'</td></tr>';
+        echo '</tbody></table>';
+    } elseif (isset($data['items']) && is_array($data['items'])) {
+        echo '<p>取得件数 '.count($data['items']).' 件</p>';
+        if (!$data['items']) return;
+        echo '<table class="widefat striped"><thead><tr><th>ID</th><th>名前</th><th>状態</th><th>詳細</th></tr></thead><tbody>';
+        foreach ($data['items'] as $row) {
+            $state = $row['state'] ?? $row['index_status'] ?? $row['credential_status'] ?? $row['status'] ?? $row['method'] ?? '';
+            if (isset($row['days_left'])) $state.='（残り '.(int)$row['days_left'].' 日）';
+            echo '<tr><td>'.esc_html($row['id'] ?? '—').'</td><td>'.esc_html($row['name'] ?? '—').'</td><td>'.esc_html($state).'</td>';
+            echo '<td><details><summary>表示</summary><pre style="white-space:pre-wrap">'.esc_html(pretty($row)).'</pre></details></td></tr>';
+        }
+        echo '</tbody></table>';
+    } else {
+        echo '<pre style="white-space:pre-wrap">'.esc_html($data['preview'] ?? $text).'</pre>';
+    }
+}

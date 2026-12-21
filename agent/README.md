@@ -17,3 +17,13 @@ For installations where service tokens cannot save files through the config API,
 Set `"mandatory_exclude": ["/contact", "/application"]` to preserve required path prefixes in previews and applies. Mirror them in WordPress to suppress warming. Upgrade the agent and plugin together for proposal digest checks. Existing integrations without the digest still use revision checks.
 
 設定保存 API を使用できない環境では、専用ディレクトリを managed_directory で明示した場合だけファイルを直接置換します。検証と再読み込みには Nginx UI を使います。設定の共有範囲、ファイル所有者、読み取り権限を開発環境で確認してください。再読み込みはサーバー全体に影響します。
+
+## Server operations
+
+Use a separate administrator agent and connection for server-wide data. Set server_admin to true only there. Configure unique operation keys for each enabled action in both components. The API write token stays on the agent. The WordPress role editor does not create keys.
+
+- sites, certificates, logs, nodes and upstreams provide filtered inventory. A page returns at most 25 records. Request a certificate or node by numeric item, or a managed upstream by name.
+- log_report accepts kind access or error and a page number. Page zero requests the latest 128 KiB. Only counts leave the agent. Combined access logs are grouped by method and status. Partial lines may be counted as other.
+- renewal requires a string ID allowlist such as "renewal_ids": ["123"]. Check eligibility and the selected certificate ID before changing automatic renewal. This operation updates metadata directly. It does not invoke the Nginx configuration rollback procedure.
+- upstream_preview validates a name, method and up to 32 host:port entries using the Nginx UI preview API. Use the linked interactive UI for saving upstreams, pairing nodes and certificate issuance. This avoids user-session requirements on Nginx UI 3.0.6.
+- When the mounted adapter receives HTTP 429 on reload it waits for Retry-After, verifies the managed file again and repeats validation. It makes at most three attempts. On persistent failure retain the journal for recovery.

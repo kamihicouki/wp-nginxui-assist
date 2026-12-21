@@ -2,12 +2,9 @@
 
 WordPress administrator tools for Nginx UI. Development preview. See [日本語](README.ja.md).
 
-## Roadmap
-- 0.1 Site-scoped permissions and connection diagnostics
-- 0.2 Managed configuration and recovery
-- 0.3 Cache policies and refresh jobs
-- 0.4 Portable rules and staged installation
-- 0.5+ Multi-site operations, certificates, logs and server management
+## Operations
+
+Manage cache policies and post events, preview changes, inspect jobs, and delegate operations per WordPress role and connection. Nginx UI handles interactive actions. The site agent supports API readback, validation, reload and rollback.
 
 GPL-2.0-or-later. Do not commit credentials, installation-specific rules or customer data.
 
@@ -36,11 +33,12 @@ Use [agent setup](agent/README.md). In wp-config.php, configure only the operati
                 'purge' => getenv('WPCTL_PURGE'),
                 'purge_all' => getenv('WPCTL_PURGE_ALL'),
             ],
+            'ui' => 'https://admin.example.org',
             'links' => ['Nginx UI' => 'https://admin.example.org/'],
         ],
     ]);
 
-Use lowercase site IDs with underscores. Grant wpctl_SITE_ACTION individually or to a trusted role. Actions are view (status), config (preview and apply), rules, purge, purge_all and open (links). Only local supports rules and post events. Optional inventory actions sites, certificates, logs, upstreams and nodes are server-wide. They require matching keys and a separate server administrator connection. These lists are limited to the first response page and 100 records. No certificate issuance, raw logs, node editing or terminal is provided by this preview. Authorization in WordPress cannot isolate mutually untrusted PHP code on the same server.
+Use lowercase site IDs with underscores. Grant wpctl_SITE_ACTION individually or to a trusted role. Actions are view (status), config (preview and apply), rules, purge, purge_all and open (links). Only local supports rules and post events. Optional inventory actions sites, certificates, logs, upstreams and nodes are server-wide. They require matching keys and a separate server administrator connection. The optional monitor capability shows up to 50 queued jobs and the 100 most recent processing steps on local. The management screen supports per-role grants. Keep the inventory connection restricted to trusted server operators. Use log_report for aggregated counts, renewal for delegated automatic certificate renewal settings, and upstream_preview for validation. Each requires its own key. Set ui to the HTTPS base URL for links to interactive tasks. See [agent options](agent/README.md). Authorization in WordPress cannot isolate mutually untrusted PHP code on the same server.
 
 ## Tests
 

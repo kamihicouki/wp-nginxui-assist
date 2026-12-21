@@ -9,6 +9,7 @@ import tempfile
 import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from urllib.error import HTTPError
 from urllib.parse import urlencode, urlsplit
 from urllib.request import build_opener, HTTPRedirectHandler, Request
 
@@ -107,10 +108,24 @@ class Site:
                     Path(name).unlink(missing_ok=True)
             if self.read() != content:
                 raise RuntimeError("Readback failed")
-            for route in ("nginx/test", "nginx/reload"):
-                if self.api(route, {}).get("level") != -1:
-                    raise RuntimeError("Nginx UI rejected " + route)
-            return
+            # Nginx UI は連続 reload を制限する。待機後は対象と構文を再確認する。
+            for attempt in range(3):
+                if self.read() != content or self.api("nginx/test", {}).get("level") != -1:
+                    raise RuntimeError("Nginx UI validation failed")
+                try:
+                    result = self.api("nginx/reload", {})
+                except HTTPError as exc:
+                    if exc.code != 429 or attempt == 2:
+                        raise
+                    delay = int(exc.headers.get("Retry-After", "2"))
+                    if not 0 <= delay <= 10:
+                        raise
+                    exc.close()
+                    time.sleep(max(1,delay))
+                    continue
+                if result.get("level") != -1:
+                    raise RuntimeError("Nginx UI reload failed")
+                return
         self.api("config", {"path": self.path, "content": content})
         if self.read() != content:
             raise RuntimeError("Readback failed")
@@ -136,20 +151,117 @@ class Site:
             raise RuntimeError("Recovery probe failed")
         self.backup.unlink()
 
-    def run(self, op, data):
-        # サーバー管理者専用。秘密値を含む元のレスポンスは返さない。
-        resources = {"sites": "sites", "certificates": "certs", "logs": "nginx_logs",
-                     "upstreams": "upstreams", "nodes": "nodes"}
-        if op in resources and self.cfg.get("server_admin") is True:
-            rows = self.api(resources[op])
-            if isinstance(rows, dict):
-                rows = rows["data"]
+    def inventory(self, op, data):
+        if self.cfg.get("server_admin") is not True:
+            raise ValueError("Administrator scope required")
+        if op == "renewal":
+            if self.backup.exists():
+                raise RuntimeError("Recovery required")
+            key = data["item"]
+            enabled = data["enabled"]
+            if (not re.fullmatch(r"[1-9][0-9]{0,18}", key) or type(enabled) is not bool
+                    or key not in self.cfg.get("renewal_ids", [])):
+                raise ValueError("Certificate not delegated")
+            route = "certs/" + key
+            self.api(route + "/auto_renewal", {"enabled": enabled})
+            if self.api(route)["auto_cert"] != (1 if enabled else -1):
+                raise RuntimeError("Renewal readback failed")
+            return {"id": key, "auto_renewal": enabled}
+        if op == "upstream_preview":
+            name, method, addresses = data["item"], data["method"], data["servers"]
+            if (not re.fullmatch(r"[a-zA-Z_][a-zA-Z0-9_-]{0,63}", name)
+                    or method not in ("round_robin","least_conn","ip_hash","random")
+                    or not isinstance(addresses,list) or not 1 <= len(addresses) <= 32):
+                raise ValueError("Invalid upstream")
+            for address in addresses:
+                if (not re.fullmatch(r"[a-zA-Z0-9.-]{1,253}:[1-9][0-9]{0,4}",address)
+                        or int(address.split(":")[1]) > 65535):
+                    raise ValueError("Invalid server")
+            payload = dict(name=name, method=method, servers=[{"address":a} for a in addresses])
+            return {"preview": self.api("upstream/preview",payload)["content"]}
+        routes = {"sites": "sites", "certificates": "certs", "logs": "nginx_logs",
+                  "upstreams": "upstreams", "nodes": "nodes"}
+        page = data.get("page", 1)
+        if type(page) is not int or not (0 if op == "log_report" else 1) <= page <= 10000:
+            raise ValueError("Invalid page")
+        if op == "log_report":
+            kind = data["kind"]
+            if kind not in ("access", "error"):
+                raise ValueError("Unknown log")
+            response = self.api("nginx_log/page?page=" + str(page), {"type": kind})
+            # ログ本文・IP・クエリ・認証情報は WordPress へ送らない。
+            lines = response["content"].splitlines()
+            pattern = (r'"([A-Z]+) [^"]+ HTTP/[\d.]+" (\d{3}) ' if kind == "access"
+                       else r'\[(emerg|alert|crit|error|warn|notice|info|debug)\]')
+            counts = {}
+            for line in lines:
+                match = re.search(pattern, line)
+                label = " ".join(match.groups()) if match else "other"
+                counts[label] = counts.get(label, 0) + 1
+            return {"kind": kind, "page": response.get("page"), "lines": len(lines), "counts": counts}
+        route = routes[op]
+        key = data.get("item", "")
+        if key:
+            valid = r"[1-9][0-9]{0,18}" if op in ("certificates", "nodes") else r"[a-zA-Z0-9_-]{1,100}"
+            if op not in ("certificates", "nodes", "upstreams") or not re.fullmatch(valid, key):
+                raise ValueError("Invalid resource")
+            rows = [self.api(route + "/" + key)]
+        else:
+            paged = op in ("certificates", "nodes")
+            if paged:
+                route += "?" + urlencode({"page":page, "page_size":25})
+            payload = self.api(route)
+            rows = payload.get("data") if isinstance(payload, dict) else payload
+            if isinstance(payload,dict) and "data" not in payload:
+                raise ValueError("Missing resource collection")
+            if rows is None:
+                rows = []
             if not isinstance(rows, list):
                 raise ValueError("Unexpected response")
-            allowed = ("id", "name", "status", "enabled", "domain", "expires_at", "type")
-            return {"resource": op, "items": [
-                {k: row[k] for k in allowed if isinstance(row.get(k), (str, int, bool))}
-                for row in rows[:100] if isinstance(row, dict)]}
+            if op == "upstreams" and isinstance(payload, dict):
+                rows = rows + [dict(row, external=True) for row in payload.get("external") or []]
+            if not paged:
+                rows = rows[(page-1)*25:page*25]
+        allowed = ("id", "name", "status", "enabled", "domain", "expires_at", "type", "auto_renewal", "method", "auto_cert", "state", "days_left", "renew_at",
+                   "renewal_method", "renewal_failed", "credential_status", "connection_error_code",
+                   "auth_upgrade_status", "accept_plugin_sync", "auth_method", "last_credential_use_at",
+                   "not_before", "not_after", "issuer", "index_status", "document_count", "size",
+                   "version", "last_online", "online", "external", "algorithm", "weight", "backup",
+                   "down", "max_fails", "fail_timeout", "last_seen", "days_remaining", "is_expired")
+        def safe(row):
+            return {k: row[k] for k in allowed if isinstance(row.get(k), (str, int, bool))}
+        items = []
+        for row in rows[:25]:
+            if not isinstance(row, dict):
+                continue
+            item = safe(row)
+            if isinstance(row.get("domains"), list):
+                item["domains"] = [x for x in row["domains"][:20] if isinstance(x,str)]
+            if isinstance(row.get("used_by"),list):
+                item["usage_count"] = len(row["used_by"])
+            for name in ("overview", "info", "config", "certificate_info"):
+                if isinstance(row.get(name),dict):
+                    item[name] = safe(row[name])
+            servers = row.get("servers")
+            if servers is None and isinstance(row.get("config"),dict):
+                servers = row["config"].get("servers")
+            if isinstance(servers,list):
+                item["servers"] = []
+                for server in servers[:50]:
+                    if not isinstance(server,dict):
+                        continue
+                    result = safe(server)
+                    address = server.get("address")
+                    if isinstance(address,str) and re.fullmatch(r"[a-zA-Z0-9.:\[\]-]{1,260}",address):
+                        result["address"] = address
+                    item["servers"].append(result)
+                item["server_count"] = len(servers)
+            items.append(item)
+        return {"resource": op, "page": page, "items": items}
+
+    def run(self, op, data):
+        if op in ("sites", "certificates", "logs", "upstreams", "nodes", "log_report", "upstream_preview", "renewal"):
+            return self.inventory(op, data)
         if op == "status":
             return {"revision": revision(self.read()), "pending": self.backup.exists(),
                     "purge": bool(self.cfg.get("purge")), "mode": self.cfg["mode"]}
