@@ -5,6 +5,7 @@ import json
 import os
 import re
 import subprocess
+import tempfile
 import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
@@ -86,6 +87,30 @@ class Site:
         return content
 
     def write(self, content):
+        directory = self.cfg.get("managed_directory")
+        if directory is not None:
+            root = Path(directory)
+            target = root / (self.cfg["site"] + ".conf")
+            if (not root.is_absolute() or target.is_symlink() or not target.is_file()
+                    or not content.startswith("# wp-nginxui-ctl v1\n")
+                    or target.read_text() != self.read()):
+                raise RuntimeError("Managed file mismatch")
+            with tempfile.NamedTemporaryFile(mode="w", dir=root, delete=False) as tmp:
+                name = tmp.name
+                try:
+                    tmp.write(content)
+                    tmp.flush()
+                    os.fchmod(tmp.fileno(), target.stat().st_mode & 0o644)
+                    os.fsync(tmp.fileno())
+                    os.replace(name, target)
+                finally:
+                    Path(name).unlink(missing_ok=True)
+            if self.read() != content:
+                raise RuntimeError("Readback failed")
+            for route in ("nginx/test", "nginx/reload"):
+                if self.api(route, {}).get("level") != -1:
+                    raise RuntimeError("Nginx UI rejected " + route)
+            return
         self.api("config", {"path": self.path, "content": content})
         if self.read() != content:
             raise RuntimeError("Readback failed")
@@ -101,6 +126,9 @@ class Site:
         record = json.loads(self.backup.read_text())
         current = self.read()
         if current == record["new"]:
+            self.write(record["old"])
+        elif current == record["old"] and "managed_directory" in self.cfg:
+            # 復旧中の停止で、ディスクだけ旧設定に戻っている場合も再検証する。
             self.write(record["old"])
         elif current != record["old"]:
             raise RuntimeError("External edit; manual recovery required")
@@ -139,9 +167,15 @@ class Site:
         if op not in ("preview", "apply") or data["mode"] != self.cfg["mode"]:
             raise ValueError("Unknown operation or mode")
         old = self.read()
-        new = render(data)
+        paths = data.get("exclude", [])
+        if not isinstance(paths, list):
+            raise ValueError("Invalid exclusions")
+        exclusions = list(dict.fromkeys(self.cfg.get("mandatory_exclude", []) + paths))
+        new = render(dict(data, exclude=exclusions))
         if op == "preview":
             return {"revision": revision(old), "before": old, "after": new}
+        if data.get("proposed", revision(new)) != revision(new):
+            raise RuntimeError("Preview changed")
         if data["revision"] != revision(old) or not self.healthy():
             raise RuntimeError("Stale preview or unhealthy site")
         if new == old:

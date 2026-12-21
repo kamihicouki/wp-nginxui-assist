@@ -22,7 +22,7 @@ class NginxTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "logs").mkdir()
-            (root / "proxy.conf").write_text(render(dict(mode="proxy", minutes=1, exclude=["/special"])))
+            (root / "proxy.conf").write_text(render(dict(mode="proxy", minutes=1, exclude=["/special","/inquiry","/application"])))
             (root / "fast.conf").write_text(render(dict(mode="fastcgi", minutes=1)))
             (root / "nginx.conf").write_text(f"""
 daemon off;
@@ -68,8 +68,12 @@ http {{
                 self.assertEqual(read("/news"),"HIT")
                 self.assertEqual(read("/news",Cookie="wordpress_logged_in_1=x"),"BYPASS")
                 self.assertEqual(read("/news",Authorization="Bearer demo"),"BYPASS")
-                for path in ["/special","/wp-admin/","/news?preview=1","/checkout/"]:
+                for path in ["/special","/inquiry/","/application/step","/wp-json/contact-form-7/v1/","/sub/wp-admin/admin-ajax.php","/wp-admin/","/news?preview=1","/checkout/"]:
                     self.assertEqual(read(path),"BYPASS")
+                for path in ("/wp-json/contact-form-7/v1/contact-forms/1/feedback", "/news"):
+                    with urlopen(Request(f"http://127.0.0.1:{proxy}"+path,data=b"test"),timeout=3) as response:
+                        self.assertNotEqual(response.headers["X-Cache"], "HIT")
+                self.assertEqual(read("/news"),"HIT")
             finally:
                 proc.terminate()
                 proc.wait(timeout=5)

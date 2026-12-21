@@ -184,6 +184,7 @@ function execute($site,$op,$data) {
             $result = call_agent($site,$op,$p);
             ensure(isset($result['revision'],$result['before'],$result['after']));
             $p['revision'] = $result['revision'];
+            $p['proposed'] = hash('sha256',$result['after']);
             set_transient($preview_key,['key'=>wp_generate_uuid4(),'policy'=>$p,
                 'diff'=>"変更前\n".$result['before']."\n変更後\n".$result['after']],600);
             return '対象サイトと差分を確認してください。';
@@ -220,6 +221,8 @@ function editor($site) {
     echo '<input type="hidden" name="editor" value="1">';
     foreach (['enabled'=>'自動削除','warm'=>'事前生成'] as $key=>$label)
         echo '<label><input type="checkbox" name="'.$key.'" '.checked(true,$c[$key],false).'>'.$label.'</label> ';
+    echo '<p><label>フォームなどの除外パス（前方一致、1行ずつ）<br><textarea name="exclude" rows="5" class="large-text">'.esc_textarea(implode("\n",$c['policy']['exclude'])).'</textarea></label></p>';
+    echo '<p>保存後は事前生成から除外します。Nginx には「キャッシュ設定」で差分を確認して反映してください。</p>';
     echo '<p>対象は self（詳細）、home（トップ）、parent（親）、tax:category（分類）、related:名前、/固定パス/ をカンマ区切りで指定。投稿タイプを空にすると行を削除します。</p>';
     echo '<table class="widefat striped"><thead><tr><th>イベント</th><th>投稿タイプ</th><th>対象</th><th>優先度</th><th>処理</th></tr></thead><tbody>';
     $c['rules'][] = ['type'=>'','event'=>'post','targets'=>['self'],'priority'=>50,'action'=>'now'];
@@ -244,6 +247,10 @@ function from_editor($data) {
     $c=config();
     $c['enabled']=isset($data['enabled']);
     $c['warm']=isset($data['warm']);
+    if (isset($data['exclude'])) {
+        $paths = preg_split('/\s+/',trim($data['exclude']),-1,PREG_SPLIT_NO_EMPTY);
+        $c['policy']['exclude'] = array_values(array_unique($paths));
+    }
     $c['rules']=[];
     foreach ($data['rule'] as $r) {
         if (trim($r['type'])==='') continue;

@@ -47,3 +47,9 @@ ob_start();
 WPCTL\screen();
 $html=ob_get_clean();
 check_ctl(strpos($html,'ルール変更を確認')!==false && strpos($html,'この変更を検証')===false,'capability-filtered screen');
+$edited=WPCTL\from_editor(['warm'=>'on','exclude'=>"/form\n/form\n/estimate",'rule'=>[]]);
+check_ctl(WPCTL\parse_config($edited)['policy']['exclude']===['/form','/estimate'],'portable exclusions');
+check_ctl(!WPCTL\can_warm('/form/step/',$edited) && WPCTL\can_warm('/article/',$edited),'custom form exclusion');
+foreach (['/contact/','/inquiry','/application/step','/wp-json/contact-form-7/','/sub/wp-admin/admin-ajax.php'] as $path)
+    check_ctl(!WPCTL\can_warm($path,WPCTL\defaults()),'default exclusion '.$path);
+check_ctl(strpos($html,'name="exclude"')!==false,'exclusion editor');
