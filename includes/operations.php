@@ -95,6 +95,17 @@ function monitor() {
 function operation_result($site,$op,$text) {
     $data=json_decode($text,true);
     echo '<h2>'.esc_html($site.' ／ '.(resources()[$op] ?? $op)).'</h2>';
+    if ($op==='test' && is_array($data)) {
+        echo '<p>更新対象は '.count($data).' 件です。キャッシュは変更していません。</p>';
+        if (!$data) { echo '<p>公開状態と、投稿タイプに一致するルールがあるか確認してください。</p>'; return; }
+        echo '<table class="widefat striped"><thead><tr><th>ページ</th><th>優先度</th><th>処理</th></tr></thead><tbody>';
+        foreach ($data as $path=>$job) {
+            $action=['now'=>'削除後すぐ再生成','later'=>'削除後5分から再生成','purge'=>'削除のみ'][$job['action']] ?? '';
+            echo '<tr><td>'.esc_html($path).'</td><td>'.(int)$job['priority'].'</td><td>'.esc_html($action).'</td></tr>';
+        }
+        echo '</tbody></table>';
+        return;
+    }
     $notice=[
         'applied'=>'設定を反映しました。','unchanged'=>'設定に変更はありません。',
         'rolled_back'=>'異常を検知し旧設定に戻しました。',
