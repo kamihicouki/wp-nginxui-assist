@@ -6,13 +6,16 @@ function help_tip($title,$body) {
     $id='wc-help-'.(++$n);
     echo '<span class="wc-help"><button type="button" aria-label="'.esc_attr($title).'の説明" aria-expanded="false" aria-controls="'.$id.'">?</button><span id="'.$id.'" role="tooltip">'.esc_html($body).'</span></span>';
 }
+function event_label($event) {
+    return $event==='post'?'通常保存':apply_filters('wpctl_event_label',$event,$event);
+}
 function target_label($target) {
     $labels=['self'=>'更新した記事','home'=>'トップページ','parent'=>'親ページ'];
     if (strpos($target,'tax:')===0) {
         $tax=get_taxonomy(substr($target,4));
         return ($tax?$tax->label:substr($target,4)).'の一覧';
     }
-    if (strpos($target,'related:')===0) return '関連ページ（'.substr($target,8).'）';
+    if (strpos($target,'related:')===0) return apply_filters('wpctl_related_label','関連ページ（'.substr($target,8).'）',substr($target,8));
     return $labels[$target] ?? $target;
 }
 function actions() {
@@ -20,7 +23,7 @@ function actions() {
 }
 function rule_title($r) {
     $type=get_post_type_object($r['type']);
-    $event=$r['event']==='post'?'保存時':$r['event'];
+    $event=event_label($r['event']);
     return ($type?$type->label:$r['type']).' ｜ '.$event.' → '.implode('、',array_map(__NAMESPACE__.'\\target_label',$r['targets']));
 }
 function rule_review($old,$new) {
@@ -54,13 +57,15 @@ function editor($site) {
         foreach ($choices as $slug=>$object) echo '<option value="'.esc_attr($slug).'" '.selected($slug,$r['type'],false).'>'.esc_html($object->label).'</option>';
         echo '</select></label> <label>いつ <select name="'.$name.'[event]">';
         foreach(array_unique(array_merge(events(),[$r['event']])) as $event)
-            echo '<option value="'.esc_attr($event).'" '.selected($event,$r['event'],false).'>'.esc_html($event==='post'?'保存したとき':$event).'</option>';
+            echo '<option value="'.esc_attr($event).'" '.selected($event,$r['event'],false).'>'.esc_html(event_label($event)).'</option>';
         echo '</select></label><fieldset><legend>更新するページ</legend>';
-        $basic=['self','home','parent','tax:category'];
-        foreach($basic as $t) echo '<label><input type="checkbox" name="'.$name.'[selected][]" value="'.$t.'" '.checked(in_array($t,$r['targets'],true),true,false).'>'.esc_html(target_label($t)).'</label> ';
-        echo '</fieldset><label>そのほかの対象 <input name="'.$name.'[targets]" value="'.esc_attr(implode(',',array_diff($r['targets'],$basic))).'" placeholder="/news/"></label>';
+        $basic=array_unique(array_merge(['self','home','parent','tax:category'],array_filter($r['targets'],static function($t){
+            return strpos($t,'related:')===0 || strpos($t,'tax:')===0;
+        })));
+        foreach($basic as $t) echo '<label><input type="checkbox" name="'.$name.'[selected][]" value="'.esc_attr($t).'" '.checked(in_array($t,$r['targets'],true),true,false).'>'.esc_html(target_label($t)).'</label> ';
+        echo '</fieldset><details><summary>高度な設定・追加のパス</summary><label>そのほかの対象 <input name="'.$name.'[targets]" value="'.esc_attr(implode(',',array_diff($r['targets'],$basic))).'" placeholder="/news/"></label>';
         help_tip('そのほかの対象','固定パス、tax:分類名、related:フック名をカンマ区切りで追加できます。');
-        echo '<p><label>更新方法 <select name="'.$name.'[action]">';
+        echo '</details><p><label>更新方法 <select name="'.$name.'[action]">';
         foreach(actions() as $v=>$label) echo '<option value="'.$v.'" '.selected($v,$r['action'],false).'>'.$label.'</option>';
         echo '</select></label>';
         help_tip('更新方法','すぐ再生成は次のキュー処理で開始します。遅延はアクセス集中時に便利です。削除のみなら次の閲覧時に生成します。');

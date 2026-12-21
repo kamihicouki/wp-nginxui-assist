@@ -94,7 +94,8 @@ function monitor() {
 
 function operation_result($site,$op,$text) {
     $data=json_decode($text,true);
-    echo '<h2>'.esc_html($site.' ／ '.(resources()[$op] ?? $op)).'</h2>';
+    $labels=resources()+['connect'=>'接続設定','draft'=>'変更内容の確認','save'=>'ルールの保存','test'=>'更新対象の試算','purge'=>'ページの更新','permissions'=>'権限設定','retry'=>'再試行','batch'=>'一括更新','status'=>'接続状態','preview'=>'変更内容の確認','apply'=>'設定の反映','purge_all'=>'全件削除'];
+    echo '<h2 role="status">'.esc_html(($site==='local'?'このサイト':$site).' ／ '.($labels[$op] ?? $op)).'</h2>';
     if ($op==='test' && is_array($data)) {
         echo '<p>更新対象は '.count($data).' 件です。キャッシュは変更していません。</p>';
         if (!$data) { echo '<p>公開状態と、投稿タイプに一致するルールがあるか確認してください。</p>'; return; }

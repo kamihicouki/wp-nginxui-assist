@@ -72,7 +72,7 @@ function workspace_header($id,$ops) {
         echo '<h3>投稿を保存すると、どこが更新されますか？</h3><p>投稿 ID を指定すると、対象ページと処理内容を確認できます。試算ではキャッシュを変更しません。</p>';
         form($id,'test');
         echo '<label>投稿 ID <input type="number" name="post_id" min="1" required></label> <label>操作 <select name="event">';
-        foreach(events() as $event) echo '<option value="'.esc_attr($event).'">'.esc_html($event==='post'?'通常保存':$event).'</option>';
+        foreach(events() as $event) echo '<option value="'.esc_attr($event).'">'.esc_html(event_label($event)).'</option>';
         echo '</select></label> ';
         button('対象を試算');
     }
