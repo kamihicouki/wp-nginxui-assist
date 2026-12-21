@@ -66,6 +66,7 @@ function connect_site($data) {
     global $wpdb;
     ensure(permitted('local','connect'));
     $c=saved_connection();
+    if (isset($data['repair'])) return repair_setting($data);
     if (isset($data['background'])) return setup_background($c,$data);
     if (isset($data['verify_purge'])) {
         ensure(!empty($data['confirm']) && permitted('local','status') && allowed('local','purge'));
@@ -76,6 +77,7 @@ function connect_site($data) {
         ensure(!config()['enabled'] && (string)$wpdb->get_var("SELECT COUNT(*) FROM {$wpdb->prefix}wpctl_jobs")==='0' && !get_option('wpctl_batch_state'));
         if (!empty($data['disconnect'])) {
             ensure(!empty($data['confirm']));
+            delete_option('wpctl_repair');
             delete_option('wpctl_direct');
             return '接続を解除しました。Nginx の設定は維持されます。';
         }

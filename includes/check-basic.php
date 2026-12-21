@@ -14,8 +14,30 @@ if (preg_match('/^[a-f0-9]{64}$/D',$token)) {
         }
     }
 }
-if ((!$worker && $user==='') || $path==='' || $path[0]!=='/' || strlen($path)>1500) {
+// 転送元の認証設定が失われた場合も、未認証の応答を通さない。
+if (!$worker && $user==='') {
+    header('WWW-Authenticate: Basic realm="Restricted"');
+    http_response_code(401);
+    exit;
+}
+if (($_SERVER['HTTP_X_WPCTL_BYPASS']??'')==='1') {
+    http_response_code(204);
+    exit;
+}
+if ($path==='' || $path[0]!=='/' || strlen($path)>1500) {
     http_response_code(403);
+    exit;
+}
+if (strpos($path,'.')!==false) {
+    require_once __DIR__.'/static.php';
+    $digest=\WPCTL\asset_revision(dirname(__DIR__,4),$path);
+    if (!$digest) {
+        // 実ファイルでない場合はキャッシュの読み書きを行わない。
+        header('X-WPCTL-Readonly: 1');
+        $digest=bin2hex(random_bytes(32));
+    }
+    header('X-WPCTL-Revision: '.hash('sha256',"asset-v2\n".$user."\n".$digest));
+    http_response_code(204);
     exit;
 }
 $file=$dir.hash('sha256',$path);

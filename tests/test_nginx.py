@@ -123,15 +123,25 @@ http {{
                             break
                     except OSError:
                         time.sleep(.02)
-                def read(auth='Basic YTpi', **headers):
+                def read(auth='Basic YTpi', path='/page', **headers):
                     if auth:
                         headers['Authorization']=auth
-                    with urlopen(Request(f'http://127.0.0.1:{proxy}/page',headers=headers),timeout=3) as r:
+                    with urlopen(Request(f'http://127.0.0.1:{proxy}{path}',headers=headers),timeout=3) as r:
                         return r.headers['X-WPCTL-Cache'],r.read()
                 cookie='wordpress_logged_in_demo=1'
                 self.assertEqual(read(Cookie=cookie,**{'X-WPCTL-View':'public'}),('MISS',b'public:'))
                 self.assertEqual(read(),('HIT',b'public:'))
                 self.assertEqual(read(Cookie=cookie),('BYPASS',b'public:'+cookie.encode()))
+                for path in ['/wp-content/themes/demo/app.css?ver=2','/wp-content/plugins/demo/bundle.js','/wp-content/uploads/2025/02/test.png']:
+                    self.assertEqual(read(path=path,Cookie=cookie),('MISS',b'public:'))
+                    self.assertEqual(read(path=path),('HIT',b'public:'))
+                    self.assertEqual(read(path=path,Cookie=cookie),('HIT',b'public:'))
+                    with self.assertRaises(HTTPError) as exc:
+                        read(None,path)
+                    self.assertEqual(exc.exception.code,401)
+                    exc.exception.close()
+                for path in ['/wp-admin/admin.php','/wp-content/uploads/private/doc.png','/wp-content/themes/demo/app.css?preview=1']:
+                    self.assertEqual(read(path=path,Cookie=cookie)[0],'BYPASS')
                 for auth in [None,'Basic YTpj']:
                     with self.assertRaises(HTTPError) as exc:
                         read(auth)

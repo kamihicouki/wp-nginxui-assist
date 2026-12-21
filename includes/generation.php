@@ -23,7 +23,7 @@ function gated_text($base,$body,$zone) {
 # wpctl auth begin
 location = /__wpctl_auth {
     internal;
-    if ($wpctl_skip) { return 204; }
+    proxy_set_header X-WPCTL-Bypass $wpctl_skip;
     proxy_cache off;
     proxy_method GET;
     proxy_pass_request_body off;
