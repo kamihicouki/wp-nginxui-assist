@@ -38,3 +38,22 @@ foreach ([$rule."\n".$rule,str_replace('Require valid-user','Require all granted
     catch (InvalidArgumentException $e) {}
 }
 echo "PASS managed block\n";
+
+require dirname(__DIR__).'/includes/repair.php';
+$baseline=$base.$rule."\n# WordPress\n";
+$policy=['original'=>$baseline,'hash'=>WPCTL\repair_policy($baseline),'mode'=>0600];
+foreach ([$base."Require valid-user\n# WordPress\n",$base."# WordPress\n",$baseline] as $after) {
+    if (WPCTL\repair_candidate($after,$policy)!==$baseline) throw new Exception('recovery');
+}
+if (WPCTL\repair_candidate($base."Require valid-user\n# edited\n",$policy)!==$base.$rule."\n# edited\n") throw new Exception('unmanaged');
+foreach ([str_replace('/private/test','/other',$baseline),$base."Require all granted\n",$base."Require valid-user\nRequire ip 127.0.0.1"] as $after) {
+    try {WPCTL\repair_candidate($after,$policy);throw new Exception('unsafe recovery');}
+    catch (InvalidArgumentException $e) {}
+}
+$file=sys_get_temp_dir().'/wpctl-'.bin2hex(random_bytes(12));
+WPCTL\repair_missing($file,$policy);
+if (file_get_contents($file)!==$baseline || (fileperms($file)&0777)!==0600) throw new Exception('missing');
+try {WPCTL\repair_missing($file,$policy);throw new Exception('overwrite');}
+catch (InvalidArgumentException $e) {}
+unlink($file);
+echo "PASS recovery\n";

@@ -7,8 +7,11 @@
     };
     const read = async (path,publicView=true,inspect=false) => {
         const url = new URL(path,location.origin);
-        if (url.origin !== location.origin || url.search || url.hash || !path.startsWith('/')) throw Error('公開パスを確認してください');
-        const r = await fetch(url,{headers:publicView?{'X-WPCTL-View':'public'}:{},redirect:'manual',mode:'same-origin'});
+        if (url.origin !== location.origin || (url.search && !(inspect && /^\?(v|ver)=[A-Za-z0-9._-]+$/.test(url.search))) || url.hash || !path.startsWith('/')) throw Error('公開パスを確認してください');
+        const headers=publicView?{'X-WPCTL-View':'public'}:{};
+        // 診断ではブラウザに保存された古い応答ヘッダーを再利用しない。
+        if(inspect) headers['Cache-Control']='';
+        const r = await fetch(url,{headers,cache:inspect?'no-store':'default',redirect:'manual',mode:'same-origin'});
         const data = await r.arrayBuffer();
         if(inspect) {
             const html=new TextDecoder().decode(data);

@@ -93,6 +93,7 @@ function tick() {
         schedule(time()+180);
         $worker=background_active() && (wp_doing_cron() || (defined('WP_CLI') && WP_CLI));
         $deadline=microtime(true)+40;
+        if ($worker && wp_doing_cron() && !repair_apache()) { schedule(time()+60); return; }
         $server=generation_active() && !$worker?" AND phase != 'warm'":'';
         $jobs = $wpdb->get_results($wpdb->prepare("SELECT * FROM $table WHERE due <= %d $server AND attempts < 5 ORDER BY priority DESC,due,id LIMIT 10",time()));
         foreach ($jobs as $j) {

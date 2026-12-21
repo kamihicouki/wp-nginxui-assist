@@ -67,7 +67,7 @@ function apache_rule_issue($file) {
     return '';
 }
 
-function sync_apache_rule($file,$apply) {
+function sync_apache_rule($file,$apply,$policy=null) {
     ensure(!is_link($file) && is_file($file));
     $handle=fopen($file,'rb');
     ensure($handle!==false);
@@ -76,11 +76,11 @@ function sync_apache_rule($file,$apply) {
         ensure(flock($handle,LOCK_EX|LOCK_NB));
         $old=stream_get_contents($handle);
         ensure(is_string($old));
-        $new=apache_candidate($old);
+        $new=$policy?repair_candidate($old,$policy):apache_candidate($old);
         if ($new===$old) return false;
         if (!$apply) return true;
         $stat=fstat($handle);
-        $tmp=tempnam(dirname($file),'.wpctl-');
+        $tmp=tempnam(dirname($file),'.ht.wpctl-');
         ensure($tmp && dirname($tmp)===realpath(dirname($file)));
         ensure(file_put_contents($tmp,$new)===strlen($new) && fileowner($tmp)===$stat['uid']);
         ensure(filegroup($tmp)===$stat['gid'] || chgrp($tmp,$stat['gid']));
@@ -180,6 +180,7 @@ function setup_background($c,$data) {
 function background_panel() {
     echo '<h3>管理画面を閉じた後の事前生成</h3>';
     if (background_active()) {
+        repair_panel();
         $issue=apache_rule_issue(ABSPATH.'.htaccess');
         if ($issue) {
             if (!preg_match('~^/[a-zA-Z0-9_./-]+$~D',dirname(__DIR__,3))) echo '<p>'.esc_html($issue).'</p>';
@@ -211,6 +212,7 @@ if (defined('WP_CLI') && WP_CLI) {
     });
     \WP_CLI::add_command('wpctl warm',function(){
         if (!background_active()) \WP_CLI::error('事前生成が有効ではありません。');
+        if (!repair_apache()) \WP_CLI::error('認証設定を確認してください。');
         tick();
         \WP_CLI::success('事前生成キューを処理しました。結果は更新履歴で確認してください。');
     });

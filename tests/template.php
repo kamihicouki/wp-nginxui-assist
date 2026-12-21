@@ -1,6 +1,7 @@
 <?php
 define('ABSPATH',__DIR__);
 require dirname(__DIR__).'/includes/rules.php';
+require dirname(__DIR__).'/includes/static.php';
 require dirname(__DIR__).'/includes/direct.php';
 $mode=$argv[1];
 $base="location / {\n    ".$mode."_pass backend;\n}\n";
