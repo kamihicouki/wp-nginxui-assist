@@ -129,7 +129,10 @@ CONF;
         $gate=gated_text($base,$body,$wasGated?$oldZone[1]:$d['zone']);
         if ($wasGated) {
             $prefix=$loc[0][1][0].'    ';
-            ensure($authBlock[0]===$prefix.implode("\n".$prefix,$gate)."\n");
+            $expected=$prefix.implode("\n".$prefix,$gate)."\n";
+            $previous=str_replace($prefix.'    proxy_set_header X-WPCTL-Encoding $http_accept_encoding;'."\n",'',$expected);
+            $legacy=str_replace($prefix.'    proxy_set_header X-WPCTL-Warm $http_x_wpctl_warm;'."\n",'',$previous);
+            ensure(in_array($authBlock[0],[$expected,$previous,$legacy],true));
         }
     }
     if ($gated) {
@@ -155,6 +158,7 @@ CONF;
     ensure(!preg_match('/^\s*(?:proxy|fastcgi)_(?:cache_valid|cache_bypass|no_cache)\s/m',$base));
     if ($gated) {
         $lines[]='auth_request /__wpctl_auth;';
+        $lines[]='auth_request_set $wpctl_readonly $upstream_http_x_wpctl_readonly;';
         $lines[]='auth_request_set $wpctl_rev $upstream_http_x_wpctl_revision;';
         $lines[]='proxy_cache_key "wpctl:$scheme:$host:$request_uri:$wpctl_rev";';
         $lines[]='add_header X-WPCTL-Cache $upstream_cache_status always;';
@@ -162,7 +166,11 @@ CONF;
     $lines[]='set $wpctl_skip 0;';
     $cookie=$detail?trim($d['cookie']??''):'';
     ensure(preg_match('/^[a-zA-Z0-9_-]*$/D',$cookie));
-    foreach (['$request_method !~ "^(GET|HEAD)$"',$gated?'$http_authorization !~* "^Basic "':'$http_authorization != ""',
+    if ($gated) {
+        $lines[]='if ($http_authorization !~* "^Basic ") { set $wpctl_skip 1; }';
+        $lines[]='if ($http_x_wpctl_warm ~ "^[a-f0-9]{64}$") { set $wpctl_skip 0; }';
+    } else $lines[]='if ($http_authorization != "") { set $wpctl_skip 1; }';
+    foreach (['$request_method !~ "^(GET|HEAD)$"',
         '$http_cookie ~* "(wordpress_|wp-postpass_|comment_author_|woocommerce_|wp_woocommerce_session_|PHPSESSID'.($cookie?'|'.$cookie:'').')"',
         '$args != ""',
         '$uri ~* "/(wp-admin|wp-login[.]php|wp-json|xmlrpc[.]php|cart|checkout|my-account|contact|inquiry|application)(/|$)"'] as $rule)
@@ -182,7 +190,7 @@ CONF;
         $lines[]='if ($uri ~* "^'.$path.'") { set $wpctl_skip 1; }';
     }
     $lines[]=$mode.'_cache_bypass $wpctl_skip $http_cache_control;';
-    $lines[]=$mode.'_no_cache $wpctl_skip $http_cache_control $upstream_http_set_cookie;';
+    $lines[]=$mode.'_no_cache $wpctl_skip $http_cache_control $upstream_http_set_cookie'.($gated?' $wpctl_readonly':'').';';
     $lines[]=$mode.'_cache_valid 200 '.$ttl.'m;';
     if ($detail && !empty($d['gzip'])) {
         ensure(in_array($d['gzip'],['on','off'],true));
@@ -226,7 +234,7 @@ function commit_site($c,$old,$text,$recoveryCode=null) {
             ensure(update_option('wpctl_backup',seal($backup),false));
             delete_option('wpctl_pending_backup');
             if (isset($c['generation']) && strpos($text,'# wpctl auth begin')===false) {
-                unset($c['generation']);
+                unset($c['generation'],$c['background']);
                 update_option('wpctl_direct',seal($c),false);
             }
             return '反映後の原文とサイト応答を確認しました。HTTP '.$code.' ／ '.diagnose($text);

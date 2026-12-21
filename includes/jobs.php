@@ -91,9 +91,12 @@ function tick() {
     }
     try {
         schedule(time()+180);
-        $server=generation_active()?" AND phase != 'warm'":'';
+        $worker=background_active() && (wp_doing_cron() || (defined('WP_CLI') && WP_CLI));
+        $deadline=microtime(true)+40;
+        $server=generation_active() && !$worker?" AND phase != 'warm'":'';
         $jobs = $wpdb->get_results($wpdb->prepare("SELECT * FROM $table WHERE due <= %d $server AND attempts < 5 ORDER BY priority DESC,due,id LIMIT 10",time()));
         foreach ($jobs as $j) {
+            if ($worker && microtime(true)>=$deadline) break;
             $where = ['id'=>$j->id,'generation'=>$j->generation];
             if ($j->owner ? !user_can((int)$j->owner,'wpctl_local_purge') : !config()['enabled']) {
                 record_job($j,'権限または自動更新の停止');
@@ -103,8 +106,11 @@ function tick() {
             try {
                 if ($j->phase === 'warm') {
                     if (can_warm($j->path,config())) {
-                        warm($j->path);
-                        record_job($j,'再生成要求成功');
+                        if ($worker) record_job($j,background_warm($j->path));
+                        else {
+                            warm($j->path);
+                            record_job($j,'再生成要求成功');
+                        }
                     } else record_job($j,'対象外');
                 } else {
                     record_job($j,invalidate($j->path));
@@ -119,7 +125,7 @@ function tick() {
                 $wpdb->update($table,['attempts'=>$j->attempts+1,'due'=>time()+30*(2**$j->attempts)],$where);
             }
         }
-        $due = $wpdb->get_var("SELECT MIN(due) FROM $table WHERE attempts < 5".(generation_active()?" AND phase != 'warm'":""));
+        $due = $wpdb->get_var("SELECT MIN(due) FROM $table WHERE attempts < 5".(generation_active() && !background_active()?" AND phase != 'warm'":""));
         if ($due) schedule(max(time()+1,(int)$due));
         else wp_clear_scheduled_hook('wpctl_tick');
     } finally {

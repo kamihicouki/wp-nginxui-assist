@@ -31,6 +31,8 @@ location = /__wpctl_auth {
     proxy_set_header Content-Length "";
     proxy_set_header Host $host;
     proxy_set_header Authorization $http_authorization;
+    proxy_set_header X-WPCTL-Encoding $http_accept_encoding;
+    proxy_set_header X-WPCTL-Warm $http_x_wpctl_warm;
     proxy_set_header X-WPCTL-Path $request_uri;
     proxy_pass UPSTREAM/wp-content/plugins/wp-nginxui-ctl/includes/check-basic.php;
 }
@@ -45,7 +47,7 @@ function generation_active() {
 add_action('admin_enqueue_scripts',function($hook){
     if ((!generation_active() && $hook!=='toplevel_page_wpctl') || !allowed('local','purge')) return;
     wp_enqueue_script('wpctl-browser',plugin_dir_url(dirname(__DIR__).'/wp-nginxui-ctl.php').'assets/browser.js',[],filemtime(dirname(__DIR__).'/assets/browser.js'),true);
-    wp_localize_script('wpctl-browser','wpctlBrowser',['nonce'=>wp_create_nonce('wpctl_browser'),'active'=>generation_active()]);
+    wp_localize_script('wpctl-browser','wpctlBrowser',['nonce'=>wp_create_nonce('wpctl_browser'),'active'=>generation_active() && !background_active()]);
 });
 add_action('wp_ajax_wpctl_browser',function(){
     global $wpdb;
@@ -71,7 +73,7 @@ add_action('wp_ajax_wpctl_browser',function(){
         }
         wp_send_json_success();
     }
-    if (!generation_active()) wp_send_json_error();
+    if (!generation_active() || background_active()) wp_send_json_error();
     if ($op==='queue') {
         if ($wpdb->get_var("SELECT 1 FROM $table WHERE phase!='warm' AND due<=UNIX_TIMESTAMP() AND attempts<5 LIMIT 1")) tick();
         $list=[];

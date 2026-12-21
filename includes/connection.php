@@ -66,6 +66,7 @@ function connect_site($data) {
     global $wpdb;
     ensure(permitted('local','connect'));
     $c=saved_connection();
+    if (isset($data['background'])) return setup_background($c,$data);
     if (isset($data['verify_purge'])) {
         ensure(!empty($data['confirm']) && permitted('local','status') && allowed('local','purge'));
         ensure(empty($c['generation']));
@@ -107,6 +108,7 @@ function connection_panel() {
     button('接続を確認して保存');
     if ($c) {
         if (allowed('local','purge') && permitted('local','status')) {
+            if (generation_active()) background_panel();
             echo '<h3>Basic 認証サイトのキャッシュ検証</h3><p>このブラウザで公開ページを読み込みます。WordPress の Cookie は転送先に送りません。Basic 認証情報は保存しません。</p>
                 <label>確認する公開パス <input id="wpctl-path" required value="/"></label>
                 <button type="button" id="wpctl-verify" class="button">認証と再生成を検証</button>

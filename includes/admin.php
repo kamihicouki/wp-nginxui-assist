@@ -50,7 +50,8 @@ function screen() {
         workspace_header($id,$ops);
         if (permitted($id,'purge')) {
             if (generation_active()) {
-                echo '<p>Basic 認証を維持しています。更新すると古いページはすぐに無効になります。事前生成は権限のある管理画面を開いている間に、このブラウザで実行します。</p>';
+                if (background_active()) echo '<p>Basic 認証を維持したまま、サーバーが公開ページを事前生成します。処理中に画面を閉じても構いません。</p>';
+                else echo '<p>Basic 認証を維持しています。更新すると古いページはすぐに無効になります。事前生成は権限のある管理画面を開いている間に、このブラウザで実行します。</p>';
                 form($id,'retry');
                 echo '<input type="hidden" name="tick" value="1">';
                 button('待機中の処理を実行');
