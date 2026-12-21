@@ -2,7 +2,7 @@
 /**
  * Plugin Name: wp-nginxui-ctl
  * Description: Site-scoped Nginx UI controls and portable WordPress cache rules.
- * Version: 0.2.0
+ * Version: 0.3.0
  * Requires PHP: 7.4
  * Requires at least: 5.9
  * License: GPL-2.0-or-later
@@ -13,6 +13,7 @@ defined('ABSPATH') || exit;
 require_once __DIR__.'/includes/rules.php';
 require_once __DIR__.'/includes/jobs.php';
 require_once __DIR__.'/includes/admin.php';
+require_once __DIR__.'/includes/operations.php';
 
 function sites() {
     return defined('WPCTL_SITES') && is_array(WPCTL_SITES) ? WPCTL_SITES : ['local'=>[]];

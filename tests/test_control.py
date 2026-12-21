@@ -120,3 +120,38 @@ class MountedTests(unittest.TestCase):
         self.site.recover()
         self.assertEqual(self.calls, ["nginx/test", "nginx/reload"] * 2)
         self.assertFalse(self.site.backup.exists())
+
+    def test_reload_throttled(self):
+        from urllib.error import HTTPError
+        from unittest.mock import patch
+
+        def limited(route, data=None):
+            response = self.api(route, data)
+            if route == "nginx/reload" and len(self.calls) == 2:
+                raise HTTPError(route,429,"wait",{"Retry-After":"2"},None)
+            return response
+        self.site.api = limited
+        with patch("agent.control.time.sleep") as sleep:
+            self.assertEqual(self.site.run("apply", self.policy)["status"], "applied")
+            sleep.assert_called_once_with(2)
+        self.assertEqual(self.calls, ["nginx/test","nginx/reload"] * 2)
+
+    def test_resources(self):
+        self.site.cfg["server_admin"] = True
+        self.site.api = lambda route, data=None: {"content": '1.2.3.4 - - [time] "POST /?private HTTP/1.1" 500 32'}
+        result = self.site.run("log_report", dict(kind="access",page=0))
+        self.assertEqual(result["counts"], {"POST 500":1})
+        self.assertNotIn("private", str(result))
+        self.site.api = lambda route: {"id":1,"name":"test","ssl_certificate_key":"secret",
+                                       "certificate_info":{"not_after":"date","private_key":"secret"}}
+        cert = self.site.run("certificates", {"item":"1"})
+        self.assertNotIn("secret",str(cert))
+        self.assertIn("date",str(cert))
+        for op,data in [("renewal",dict(item="1",enabled=True)),("nodes",dict(item="../secrets")),
+                        ("log_report",dict(kind="/etc/passwd")),("upstream_preview",dict(
+                            item="site",method="least_conn",servers=["host:80;"]))]:
+            with self.assertRaises(ValueError):
+                self.site.run(op,data)
+        self.site.cfg["renewal_ids"] = ["1"]
+        self.site.api = lambda route,data=None: {"auto_cert":1}
+        self.assertTrue(self.site.run("renewal",dict(item="1",enabled=True))["auto_renewal"])

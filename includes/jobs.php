@@ -89,15 +89,20 @@ function tick() {
         foreach ($jobs as $j) {
             $where = ['id'=>$j->id,'generation'=>$j->generation];
             if ($j->owner ? !user_can((int)$j->owner,'wpctl_local_purge') : !config()['enabled']) {
+                record_job($j,'権限または自動更新の停止');
                 $wpdb->delete($table,$where);
                 continue;
             }
             try {
                 if ($j->phase === 'warm') {
-                    if (can_warm($j->path,config())) warm($j->path);
+                    if (can_warm($j->path,config())) {
+                        warm($j->path);
+                        record_job($j,'再生成要求成功');
+                    } else record_job($j,'対象外');
                 } else {
                     $response = call_agent('local','purge',['path'=>$j->path]);
                     ensure(($response['status'] ?? '') === 'purged');
+                    record_job($j,'削除成功');
                     if ($j->phase !== 'purge') {
                         $wpdb->update($table,['phase'=>'warm','due'=>time()+($j->phase === 'later' ? 300 : 0),'attempts'=>0],$where);
                         continue;
@@ -105,6 +110,7 @@ function tick() {
                 }
                 $wpdb->delete($table,$where);
             } catch (\Throwable $e) {
+                record_job($j,$j->attempts >= 4 ? '失敗' : '再試行待ち');
                 $wpdb->update($table,['attempts'=>$j->attempts+1,'due'=>time()+30*(2**$j->attempts)],$where);
             }
         }

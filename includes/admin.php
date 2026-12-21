@@ -3,14 +3,18 @@ namespace WPCTL;
 defined('ABSPATH') || exit;
 
 function resources() {
-    return ['sites'=>'サイト','certificates'=>'証明書','logs'=>'ログ一覧','upstreams'=>'上流サーバー','nodes'=>'ノード'];
+    return ['sites'=>'サイト','certificates'=>'証明書','logs'=>'ログ一覧','log_report'=>'ログ集計','upstreams'=>'上流サーバー','nodes'=>'ノード',
+        'renewal'=>'証明書の自動更新','upstream_preview'=>'上流設定を検証'];
 }
 
 function permitted($site, $op) {
+    if (!isset(sites()[$site]) || !preg_match('/^[a-z0-9_]+$/D',$site)) return false;
+    if ($op === 'permissions') return manage_roles();
+    if ($op === 'monitor') return $site === 'local' && allowed($site,'monitor');
     if (isset(resources()[$op])) return !empty(sites()[$site]['keys'][$op]) && allowed($site,$op);
     if (in_array($op,['draft','save','test','export','purge','batch','retry'],true) && $site !== 'local') return false;
     if (in_array($op,['status','preview','apply','purge','purge_all'],true) && empty(sites()[$site]['keys'][$op])) return false;
-    if ($op === 'open' && empty(sites()[$site]['links'])) return false;
+    if ($op === 'open' && empty(sites()[$site]['links']) && empty(sites()[$site]['ui'])) return false;
     $caps = ['draft'=>'rules','save'=>'rules','test'=>'rules','export'=>'rules','status'=>'view',
         'preview'=>'config','apply'=>'config','purge'=>'purge','batch'=>'purge','retry'=>'purge',
         'purge_all'=>'purge_all','open'=>'open'];
@@ -19,7 +23,7 @@ function permitted($site, $op) {
 
 function menu() {
     foreach (sites() as $id=>$cfg) {
-        foreach (array_merge(['status','draft','preview','purge','purge_all','open'],array_keys(resources())) as $op) {
+        foreach (array_merge(['permissions','monitor','status','draft','preview','purge','purge_all','open'],array_keys(resources())) as $op) {
             if (permitted($id,$op)) {
                 add_menu_page('Nginx UI','Nginx UI','read','wpctl',__NAMESPACE__.'\\screen','dashicons-admin-network');
                 return;
@@ -45,20 +49,51 @@ function screen() {
     $msg = get_transient('wpctl_result_'.get_current_user_id());
     if ($msg) {
         delete_transient('wpctl_result_'.get_current_user_id());
-        if (permitted($msg[0],$msg[1])) echo '<pre style="white-space:pre-wrap">'.esc_html($msg[2]).'</pre>';
+        if (permitted($msg[0],$msg[1])) operation_result($msg[0],$msg[1],$msg[2]);
     }
     foreach (sites() as $id=>$cfg) {
-        $ops = array_filter(array_merge(['status','preview','open','draft','purge','purge_all'],array_keys(resources())),function($op) use ($id){return permitted($id,$op);});
+        $ops = array_filter(array_merge(['permissions','monitor','status','preview','open','draft','purge','purge_all'],array_keys(resources())),function($op) use ($id){return permitted($id,$op);});
         if (!$ops) continue;
         echo '<hr><h2>'.esc_html($id).'</h2>';
+        if (permitted($id,'permissions')) permissions_panel($id);
+        if (permitted($id,'monitor')) monitor();
         if (permitted($id,'open')) {
-            foreach (($cfg['links'] ?? []) as $label=>$url) {
+            $links=$cfg['links'] ?? [];
+            if (!empty($cfg['ui'])) {
+                foreach (['証明書の発行・配備'=>'certificates/list','ログ管理'=>'nginx_log/list',
+                          '上流グループの保存'=>'upstream/list','ノードの登録・編集'=>'nodes'] as $name=>$route) {
+                    $links[$name]=rtrim($cfg['ui'],'/').'/#/'.$route;
+                }
+            }
+            foreach ($links as $label=>$url) {
                 if (wp_parse_url($url,PHP_URL_SCHEME)==='https')
                     echo '<p><a href="'.esc_url($url).'" target="_blank" rel="noopener noreferrer">'.esc_html($label).' ↗</a></p>';
             }
         }
         foreach (resources() as $op=>$label) {
-            if (permitted($id,$op)) { form($id,$op); button($label); }
+            if (!permitted($id,$op)) continue;
+            form($id,$op);
+            if ($op==='renewal') {
+                echo '<p>証明書 ID <input type="number" name="item" min="1" required> <select name="enabled"><option value="1">自動更新を有効化</option><option value="0">自動更新を停止</option></select> <label><input name="confirm" type="checkbox" required> 対象と変更を確認済み</label></p>';
+                button('証明書の自動更新を変更');
+                continue;
+            }
+            if ($op==='upstream_preview') {
+                echo '<p>上流グループ <input name="item" required placeholder="backend"> <select name="method">';
+                foreach (['round_robin','least_conn','ip_hash','random'] as $method) echo '<option>'.$method.'</option>';
+                echo '</select> <textarea name="servers" required placeholder="ホスト:ポートを1行ずつ"></textarea></p>';
+                button('上流設定を検証（保存なし）');
+                continue;
+            }
+            $min=$op==='log_report'?0:1;
+            echo '<p><strong>'.esc_html($label).'</strong>　ページ <input name="page" type="number" value="'.$min.'" min="'.$min.'" max="10000" class="small-text"> ';
+            if ($op==='log_report') echo '（0 は最新の128 KiB）<select name="kind"><option value="access">メソッド・HTTP状態別</option><option value="error">エラー重要度別</option></select> ';
+            if (in_array($op,['certificates','nodes','upstreams'],true)) {
+                $hint=$op==='upstreams'?'管理対象名':'ID';
+                echo '<input type="text" name="item" placeholder="詳細は'.$hint.'を指定"> ';
+            }
+            echo '</p>';
+            button($label.'を取得');
         }
         if (permitted($id,'status')) {
             form($id,'status'); button('接続・設定状態を確認');
@@ -133,8 +168,21 @@ function execute($site,$op,$data) {
     $uid = get_current_user_id();
     $draft_key = 'wpctl_draft_'.$uid;
     $preview_key = 'wpctl_preview_'.$site.'_'.$uid;
-    if (isset(resources()[$op])) return call_agent($site,$op);
+    if (isset(resources()[$op])) {
+        $payload=['page'=>(int)($data['page'] ?? 1),'item'=>trim($data['item'] ?? '')];
+        if ($op==='log_report') $payload['kind']=$data['kind'];
+        if ($op==='renewal') {
+            ensure(isset($data['confirm']) && in_array($data['enabled'],['0','1'],true));
+            $payload['enabled']=$data['enabled']==='1';
+        }
+        if ($op==='upstream_preview') {
+            $payload['method']=$data['method'];
+            $payload['servers']=preg_split('/\\s+/',trim($data['servers']),-1,PREG_SPLIT_NO_EMPTY);
+        }
+        return call_agent($site,$op,$payload);
+    }
     switch ($op) {
+        case 'permissions': return save_permissions($site,$data);
         case 'export':
             nocache_headers();
             header('Content-Type: application/json');
