@@ -2,105 +2,117 @@
 namespace WPCTL;
 defined('ABSPATH') || exit;
 
-function site_domain() {
-    return strtolower((string)wp_parse_url(home_url(),PHP_URL_HOST));
+function site_domain() { return strtolower((string)wp_parse_url(home_url(),PHP_URL_HOST)); }
+function seal($data) {
+    ensure(function_exists('sodium_crypto_secretbox'));
+    $n=random_bytes(24);
+    $json=wp_json_encode($data);
+    ensure(is_string($json));
+    return base64_encode($n.sodium_crypto_secretbox($json,$n,hash_hmac('sha256',home_url(),wp_salt('auth'),true)));
 }
-
-function connection_key() {
-    return hash_hmac('sha256','wpctl/site/'.home_url(),wp_salt('auth'),true);
-}
-
-function saved_connection() {
-    $encoded=get_option('wpctl_link','');
-    if (!$encoded || !function_exists('sodium_crypto_secretbox_open')) return [];
+function unseal($encoded) {
+    if (!$encoded) return [];
     try {
         $raw=base64_decode($encoded,true);
-        if (!$raw || strlen($raw)<40) return [];
-        $plain=sodium_crypto_secretbox_open(substr($raw,24),substr($raw,0,24),connection_key());
-        return $plain ? json_decode($plain,true) : [];
-    } catch (\Throwable $e) { return []; }
+        $s=sodium_crypto_secretbox_open(substr($raw,24),substr($raw,0,24),hash_hmac('sha256',home_url(),wp_salt('auth'),true));
+        return $s ? json_decode($s,true) : [];
+    } catch (\Throwable $e) {return [];}
 }
-
+function saved_connection() { return unseal(get_option('wpctl_direct','')); }
+function api($cfg,$route,$payload=null) {
+    ensure($cfg['domain']===site_domain());
+    $args=['method'=>$payload===null?'GET':'POST','headers'=>['Authorization'=>'Bearer '.$cfg['token'],'Content-Type'=>'application/json','Accept'=>'application/json'],
+        'redirection'=>0,'timeout'=>25,'limit_response_size'=>2097152,'cookies'=>[]];
+    if ($payload!==null) $args['body']=wp_json_encode($payload);
+    $r=wp_safe_remote_request($cfg['ui'].'/api/'.$route,$args);
+    $code=wp_remote_retrieve_response_code($r);
+    $data=json_decode(wp_remote_retrieve_body($r),true);
+    if ($code!==200 || !is_array($data)) throw new \RuntimeException('API '.(int)$code);
+    return $data;
+}
+function snapshot($c) {
+    $host=site_domain();
+    ensure(preg_match('/^[a-z0-9][a-z0-9.-]+$/D',$host));
+    $list=api($c,'sites')['data']??null;
+    ensure(is_array($list));
+    $matches=[];
+    foreach ($list as $row) {
+        if (($row['status']??'')!=='enabled' || !empty($row['is_dir'])) continue;
+        $name=$row['name'];
+        $hosts=[];
+        foreach ($row['urls']??[] as $url) $hosts[]=strtolower((string)wp_parse_url($url,PHP_URL_HOST));
+        if ($hosts && !in_array($host,$hosts,true) && !in_array($name,[$host,$host.'.conf'],true)) continue;
+        ensure($name!=='.' && $name!=='..' && !strpbrk($name,"/\\\0"));
+        $raw=api($c,'config?path='.rawurlencode('sites-available/'.$name));
+        $text=$raw['content']??null;
+        ensure(is_string($text) && !empty($raw['filepath']));
+        $plain=preg_replace('/#[^\n]*/','',$text);
+        preg_match_all('/\bserver_name\s+([^;{}]+);/i',$plain,$m);
+        $names=preg_split('/\s+/',strtolower(trim(implode(' ',$m[1]))));
+        if (!in_array($host,$names,true)) continue;
+        ensure(!array_diff($names,[$host]) && count($m[1])===preg_match_all('/\bserver\s*\{/',$plain) && empty($row['dir']));
+        $matches[]=[$name,$text,$raw['filepath']];
+    }
+    ensure(count($matches)===1);
+    [$name,$text,$path]=$matches[0];
+    ensure(!isset($c['name']) || ($c['name']===$name && $c['path']===$path));
+    $site=api($c,'sites/'.rawurlencode($name));
+    ensure($site['name']===$name && $site['filepath']===$path && $site['status']==='enabled'
+        && empty($site['namespace_id']) && empty($site['remote_enabled']) && empty($site['sync_node_ids']) && empty($site['managed_by']));
+    $meta=array_intersect_key($site,array_flip(['description','namespace_id','sync_node_ids','dns_domain_id','dns_records','dns_record_id','dns_record_name','dns_record_type']));
+    return ['name'=>$name,'path'=>$path,'text'=>$text,'meta'=>$meta,'rev'=>hash('sha256',serialize([$name,$path,$text,$meta]))];
+}
 function connect_site($data) {
     global $wpdb;
-    ensure(permitted('local','connect') && !defined('WPCTL_SITES'));
-    $previous=saved_connection();
-    if (!empty($data['recheck'])) {
-        ensure($previous);
-        $cfg=$previous;
-    } else {
-        ensure(!config()['enabled'] && !$wpdb->get_var("SELECT COUNT(*) FROM {$wpdb->prefix}wpctl_jobs") && !get_option('wpctl_batch_state'));
-        if (isset($data['disconnect'])) {
+    ensure(permitted('local','connect'));
+    $c=saved_connection();
+    if (isset($data['verify_purge'])) {
+        ensure(!empty($data['confirm']) && permitted('local','status') && allowed('local','purge'));
+        return verify_purge($c,trim($data['path']),trim($data['purge_key']));
+    }
+    if (empty($data['recheck'])) {
+        ensure(!config()['enabled'] && (string)$wpdb->get_var("SELECT COUNT(*) FROM {$wpdb->prefix}wpctl_jobs")==='0' && !get_option('wpctl_batch_state'));
+        if (!empty($data['disconnect'])) {
             ensure(!empty($data['confirm']));
-            delete_option('wpctl_link');
-            return '接続情報を削除しました。サーバーの設定は変わりません。';
+            delete_option('wpctl_direct');
+            return '接続を解除しました。Nginx の設定は維持されます。';
         }
-        $cfg=[];
-        foreach (['ui','endpoint'] as $k) {
-            $url=rtrim(trim($data[$k] ?? ''),'/');
-            ensure(wp_http_validate_url($url) && wp_parse_url($url,PHP_URL_SCHEME)==='https' && !strpbrk($url,'?#'));
-            $cfg[$k]=$url;
-        }
-        $keys=json_decode(trim($data['credentials'] ?? ''),true);
-        ensure(is_array($keys) && isset($keys['status']) && (!isset($keys['apply']) || isset($keys['preview'])));
-        $allowed=array_merge(['status','preview','apply','purge','purge_all'],array_keys(resources()));
-        foreach ($keys as $op=>$value)
-            ensure(in_array($op,$allowed,true) && is_string($value) && preg_match('/^[!-~]{32,256}$/D',$value));
-        ensure(count(array_unique($keys))===count($keys));
-        $cfg['keys']=$keys;
+        $ui=rtrim(trim($data['ui']),'/');
+        ensure(wp_http_validate_url($ui) && wp_parse_url($ui,PHP_URL_SCHEME)==='https' && !strpbrk($ui,'?#@'));
+        $token=trim($data['token']);
+        ensure(preg_match('/^[!-~]{32,512}$/D',$token));
+        $c=['domain'=>site_domain(),'ui'=>$ui,'token'=>$token];
     }
-    ensure(function_exists('sodium_crypto_secretbox'));
-    $reply=agent_request($cfg,'status',[]);
-    ensure(isset($reply['revision']) && ($reply['pending'] ?? true)===false && in_array($reply['mode']??'', ['proxy','fastcgi'],true));
-    if (isset($cfg['keys']['purge'])) ensure(($reply['purge']??false)===true);
-    if (empty($data['recheck']) || isset($cfg['domain']) || !empty($reply['domain'])) {
-        ensure(($reply['ui']??'')===$cfg['ui']);
-        $path=$reply['path']??'';
-        ensure(($reply['domain']??'')===site_domain() && preg_match('~^wpctl/([a-zA-Z0-9_-]+)/\1\.conf$~D',$path));
-        ensure(!array_diff(array_keys($cfg['keys']),['status','preview','apply','purge']));
-        $expected=$cfg['path']??trim($data['path']??'');
-        ensure($expected==='' || $expected===$path);
-        $cfg['minutes']=(int)($reply['minutes']??0);
-        $cfg['domain']=site_domain();
-        $cfg['path']=$path;
-    }
-    $cfg['checked']=time();
-    $cfg['mode']=$reply['mode'];
-    store_connection($cfg);
-    return '連携サービスから Nginx UI の設定を取得できました。削除処理の実行と自動更新の設定変更は行っていません。';
+    ensure($c);
+    $s=snapshot($c);
+    $c['path']=$s['path'];$c['name']=$s['name'];
+    $c['checked']=time();
+    $c['diagnosis']=diagnose($s['text']);
+    ensure(update_option('wpctl_direct',seal($c),false));
+    return '読み取り成功。設定先は '.$s['name'].' です。書き込みは反映時に確認します。';
 }
-
-function store_connection($cfg) {
-    $nonce=random_bytes(SODIUM_CRYPTO_SECRETBOX_NONCEBYTES);
-    $encrypted=base64_encode($nonce.sodium_crypto_secretbox(wp_json_encode($cfg),$nonce,connection_key()));
-    ensure(update_option('wpctl_link',$encrypted,false));
-}
-
 function connection_panel() {
     panel('local','link');
-    $cfg=saved_connection();
-    echo '<h3>接続設定</h3>';
-    echo '<p>WordPress のドメイン <strong>'.esc_html(site_domain()).'</strong></p>';
-    if (!empty($cfg['path'])) echo '<p>確認済みの設定ファイル <code>'.esc_html($cfg['path']).'</code></p>';
-    if ($cfg) {
-        echo '<p>前回の確認 '.esc_html(wp_date('Y-m-d H:i',$cfg['checked'])).' ／ '.esc_html($cfg['mode']).'</p>';
-        form('local','connect');
-        echo '<input type="hidden" name="recheck" value="1">';
-        button('接続を再確認');
-    }
-    if (get_option('wpctl_link') && !$cfg) echo '<p role="alert">保存した情報を復号できません。サイト移行や認証キー変更後は再設定してください。</p>';
-    echo '<p>接続を変更する前に自動更新を停止し、待機中の処理を完了させてください。確認に失敗した場合は前の設定を維持します。</p>';
+    $c=saved_connection();
+    echo '<h3>接続設定</h3><p>対象サイト <strong>'.esc_html(site_domain()).'</strong> ／ ドメインが一致する有効なサイトを自動選択します。</p>';
+    if ($c) {
+        echo '<p>設定先 '.esc_html($c['name']).' ／ '.esc_html(wp_date('Y-m-d H:i',$c['checked'])).'</p><p>'.esc_html($c['diagnosis']).'</p>';
+        form('local','connect');echo '<input type="hidden" name="recheck" value="1">';button('接続を再確認');
+    } elseif (get_option('wpctl_direct')) echo '<p>接続情報を復号できません。再登録してください。</p>';
     form('local','connect');
-    foreach (['ui'=>['Nginx UI の管理画面','https://admin.example.org'],'endpoint'=>['連携サービスの URL','https://agent.example.org']] as $key=>$row) {
-        echo '<p><label>'.esc_html($row[0]).'<br><input class="large-text" type="url" name="'.$key.'" required value="'.esc_attr($cfg[$key]??'').'" placeholder="'.$row[1].'"></label></p>';
-    }
-    echo '<p><label>このサイト専用の設定ファイル（任意）<br><input name="path" class="regular-text" placeholder="接続時に自動取得" value="'.esc_attr($cfg['path']??'').'"></label><br>指定すると連携サービスの登録先と一致する場合だけ接続します。全体設定と他サイトのファイルは選べません。</p>';
-    echo '<p><label>サイト専用の操作鍵セット<br><input type="password" name="credentials" class="large-text" autocomplete="new-password" required></label></p><p>連携サービスの JSON を貼り付けます。状態確認には status、設定変更には preview と apply、個別削除には purge が必要です。Nginx UI の管理トークンは入力しません。保存した鍵は再表示・エクスポートされません。</p>';
+    echo '<p><label>Nginx UI の URL<br><input class="regular-text" type="url" name="ui" required placeholder="https://nginx.example.org" value="'.esc_attr($c['ui']??'').'"></label></p>
+    <p><label>アクセストークン<br><input type="password" class="regular-text" required name="token" autocomplete="new-password"></label></p>
+    <p>管理 API 書き込み権限は共用サーバーの他サイトにも及びます。専用トークンを発行してください。保存後は再表示しません。接続変更前に自動更新を停止し、待機処理を完了してください。</p>';
     button('接続を確認して保存');
-    if (get_option('wpctl_link')) {
-        form('local','connect');
-        echo '<input type="hidden" name="disconnect" value="1"><label><input name="confirm" required type="checkbox"> WordPress に保存した接続情報を削除する</label> ';
-        button('接続を解除');
+    if ($c) {
+        if (allowed('local','purge') && permitted('local','status')) {
+            echo '<details><summary>既存の PURGE 機能を検証する</summary><p>認証付き PURGE、X-WPCTL-Purge と X-Cache に対応したサイト専用です。検証用の公開ページ1件を削除・再生成します。管理トークンは使用できません。</p>';
+            form('local','connect');
+            echo '<input type="hidden" name="verify_purge" value="1"><label>検証パス <input name="path" required placeholder="/test/"></label> <label>パージ専用鍵 <input type="password" autocomplete="new-password" name="purge_key" required></label><p><label><input type="checkbox" name="confirm" required>対象ページの削除と再生成を許可する</label></p>';
+            button('動作を検証して保存');
+            echo '</details>';
+        }
+        form('local','connect');echo '<input type="hidden" name="disconnect"  value="1"><label><input type="checkbox" name="confirm" required>保存したトークンを削除</label>';button('接続を解除');
     }
     echo '</div>';
 }

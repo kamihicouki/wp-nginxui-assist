@@ -5,8 +5,7 @@ defined('ABSPATH') || exit;
 function capabilities() {
     return [
         'view'=>'接続状態','config'=>'設定の検証・反映','rules'=>'ルール編集・移行',
-        'purge'=>'個別削除・再生成・再試行','purge_all'=>'全削除','monitor'=>'更新履歴・キュー',
-        'open'=>'Nginx UI へのリンク',
+        'purge'=>'個別削除・再生成・再試行','engineer'=>'原文の編集','restore'=>'直前の設定を復元','monitor'=>'更新履歴・キュー',
     ] + resources();
 }
 
@@ -24,7 +23,7 @@ function role_scope($site) {
 
 function permissions_panel($site) {
     list($roles,$caps) = role_scope($site);
-    echo '<details><summary>サイト別・機能別の権限</summary><p>管理 API の一覧には他サイトの情報も含まれます。信頼できる運用担当者だけに付与してください。ユーザー個別の設定は維持します。</p>';
+    echo '<details><summary>サイト別・機能別の権限</summary><p>設定の原文には接続情報が含まれる場合があります。信頼できる運用担当者だけに付与してください。ユーザー個別の設定は維持します。</p>';
     form($site,'permissions');
     echo '<div style="overflow:auto"><table class="widefat striped"><thead><tr><th>機能</th>';
     foreach ($roles as $role) echo '<th>'.esc_html(translate_user_role($role['name'])).'</th>';
@@ -94,7 +93,7 @@ function monitor() {
 
 function operation_result($site,$op,$text) {
     $data=json_decode($text,true);
-    $labels=resources()+['connect'=>'接続設定','draft'=>'変更内容の確認','save'=>'ルールの保存','test'=>'更新対象の試算','purge'=>'ページの更新','permissions'=>'権限設定','retry'=>'再試行','batch'=>'一括更新','status'=>'接続状態','preview'=>'変更内容の確認','apply'=>'設定の反映','purge_all'=>'全件削除'];
+    $labels=resources()+['connect'=>'接続設定','draft'=>'変更内容の確認','save'=>'ルールの保存','test'=>'更新対象の試算','purge'=>'ページの更新','permissions'=>'権限設定','retry'=>'再試行','batch'=>'一括更新','status'=>'接続状態','preview'=>'変更内容の確認','apply'=>'設定の反映','restore'=>'設定の復元'];
     echo '<h2 role="status">'.esc_html(($site==='local'?'このサイト':$site).' ／ '.($labels[$op] ?? $op)).'</h2>';
     if ($op==='status' && !empty($data['domain']) && isset($data['path'])) {
         echo '<p>'.esc_html($data['domain']).' ／ <code>'.esc_html($data['path']).'</code></p>';
@@ -117,7 +116,7 @@ function operation_result($site,$op,$text) {
     $notice=[
         'applied'=>'設定を反映しました。','unchanged'=>'設定に変更はありません。',
         'rolled_back'=>'異常を検知し旧設定に戻しました。',
-        'rejected'=>'操作が拒否されました。権限、対象、連携サービスのログを確認してください。',
+        'rejected'=>'操作が拒否されました。権限、対象、Nginx UI のログを確認してください。',
         'recovery_required'=>'復旧が未完了です。追加変更を止め、サーバー側の復旧記録を確認してください。',
     ];
     $status=$data['status'] ?? '';

@@ -102,9 +102,7 @@ function tick() {
                         record_job($j,'再生成要求成功');
                     } else record_job($j,'対象外');
                 } else {
-                    $response = call_agent('local','purge',['path'=>$j->path]);
-                    ensure(($response['status'] ?? '') === 'purged');
-                    record_job($j,'削除成功');
+                    record_job($j,invalidate($j->path));
                     if ($j->phase !== 'purge') {
                         $wpdb->update($table,['phase'=>'warm','due'=>time()+($j->phase === 'later' ? 300 : 0),'attempts'=>0],$where);
                         continue;

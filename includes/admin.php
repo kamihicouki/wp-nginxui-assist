@@ -2,25 +2,15 @@
 namespace WPCTL;
 defined('ABSPATH') || exit;
 
-function resources() {
-    return ['sites'=>'サイト','certificates'=>'証明書','logs'=>'ログ一覧','log_report'=>'ログ集計','upstreams'=>'上流サーバー','nodes'=>'ノード',
-        'renewal'=>'証明書の自動更新','upstream_preview'=>'上流設定を検証'];
-}
-
-function permitted($site, $op) {
-    if (!isset(sites()[$site]) || !preg_match('/^[a-z0-9_]+$/D',$site)) return false;
-    if (in_array($op,['purge','retry','batch'],true) && !cache_ready()) return false;
-    if ($op === 'connect') return $site==='local' && !defined('WPCTL_SITES') && manage_roles() && current_user_can('install_plugins');
-    if ($op === 'permissions') return manage_roles();
-    if ($op === 'monitor') return $site === 'local' && allowed($site,'monitor');
-    if (isset(resources()[$op])) return !empty(sites()[$site]['keys'][$op]) && allowed($site,$op);
-    if (in_array($op,['draft','save','test','export','purge','batch','retry'],true) && $site !== 'local') return false;
-    if (in_array($op,['status','preview','apply','purge','purge_all'],true) && empty(sites()[$site]['keys'][$op])) return false;
-    if ($op === 'open' && !empty(sites()[$site]['domain'])) return false;
-    if ($op === 'open' && empty(sites()[$site]['links']) && empty(sites()[$site]['ui'])) return false;
-    $caps = ['draft'=>'rules','save'=>'rules','test'=>'rules','export'=>'rules','status'=>'view',
-        'preview'=>'config','apply'=>'config','purge'=>'purge','batch'=>'purge','retry'=>'purge',
-        'purge_all'=>'purge_all','open'=>'open'];
+function resources() { return []; }
+function permitted($site,$op) {
+    if ($site!=='local') return false;
+    if ($op==='connect') return manage_roles() && current_user_can('install_plugins');
+    if ($op==='permissions') return manage_roles();
+    if (in_array($op,['preview','apply','status','restore'],true) && !saved_connection()) return false;
+    if (in_array($op,['purge','batch','retry'],true) && !cache_ready()) return false;
+    if ($op==='status' && (allowed('local','config') || allowed('local','restore'))) return true;
+    $caps=['draft'=>'rules','save'=>'rules','test'=>'rules','export'=>'rules','monitor'=>'monitor','status'=>'view','download'=>'config','preview'=>'config','apply'=>'config','restore'=>'restore','purge'=>'purge','batch'=>'purge','retry'=>'purge'];
     return isset($caps[$op]) && allowed($site,$caps[$op]);
 }
 
@@ -97,80 +87,7 @@ function screen() {
             echo '</div>';
         }
         if (permitted($id,'monitor')) { panel($id,'history'); monitor(); echo '</div>'; }
-        if (array_intersect($ops,array_merge(['open','preview','status','purge_all'],array_keys(resources())))) {
-            panel($id,'server');
-            if (!empty($cfg['domain'])) echo '<h3>'.esc_html($cfg['domain']).' のキャッシュ設定</h3><p>変更先は <code>'.esc_html($cfg['path']).'</code> のみです。反映時に Nginx 全体が再読み込みされます。</p>';
-            else echo '<h3>サーバー管理</h3><p>一覧には同じサーバーの他サイトの情報も含まれます。設定反映時には Nginx 全体を再読み込みします。</p>';
-            if (permitted($id,'open')) {
-                $links=$cfg['links'] ?? [];
-                if (!empty($cfg['ui'])) {
-                    foreach (['証明書の発行・配備'=>'certificates/list','ログ管理'=>'nginx_log/list',
-                              '上流グループの保存'=>'upstream/list','ノードの登録・編集'=>'nodes'] as $name=>$route) {
-                        $links[$name]=rtrim($cfg['ui'],'/').'/#/'.$route;
-                    }
-                }
-                foreach ($links as $label=>$url) {
-                    if (wp_parse_url($url,PHP_URL_SCHEME)==='https')
-                        echo '<p><a href="'.esc_url($url).'" target="_blank" rel="noopener noreferrer">'.esc_html($label).' ↗</a></p>';
-                }
-            }
-            foreach (resources() as $op=>$label) {
-                if (!permitted($id,$op)) continue;
-                form($id,$op);
-                if ($op==='renewal') {
-                    echo '<p>証明書 ID <input type="number" name="item" min="1" required> <select name="enabled"><option value="1">自動更新を有効化</option><option value="0">自動更新を停止</option></select> <label><input name="confirm" type="checkbox" required> 対象と変更を確認済み</label></p>';
-                    button('証明書の自動更新を変更');
-                    continue;
-                }
-                if ($op==='upstream_preview') {
-                    echo '<p>上流グループ <input name="item" required placeholder="backend"> <select name="method">';
-                    foreach (['round_robin','least_conn','ip_hash','random'] as $method) echo '<option>'.$method.'</option>';
-                    echo '</select> <textarea name="servers" required placeholder="ホスト:ポートを1行ずつ"></textarea></p>';
-                    button('上流設定を検証（保存なし）');
-                    continue;
-                }
-                $min=$op==='log_report'?0:1;
-                echo '<p><strong>'.esc_html($label).'</strong>　ページ <input name="page" type="number" value="'.$min.'" min="'.$min.'" max="10000" class="small-text"> ';
-                if ($op==='log_report') echo '（0 は最新の128 KiB）<select name="kind"><option value="access">メソッド・HTTP状態別</option><option value="error">エラー重要度別</option></select> ';
-                if (in_array($op,['certificates','nodes','upstreams'],true)) {
-                    $hint=$op==='upstreams'?'管理対象名':'ID';
-                    echo '<input type="text" name="item" placeholder="詳細は'.$hint.'を指定"> ';
-                }
-                echo '</p>';
-                button($label.'を取得');
-            }
-            if (permitted($id,'status')) {
-                form($id,'status'); button('接続・設定状態を確認');
-            }
-            if (permitted($id,'preview')) {
-                $p = config()['policy'];
-                if (!empty($cfg['domain'])) {
-                    $p['mode']=$cfg['mode'];
-                    if (!empty($cfg['minutes'])) $p['minutes']=$cfg['minutes'];
-                    if (empty($cfg['keys']['purge'])) echo '<p>個別削除は未接続です。保存期間の設定だけではキャッシュは有効になりません。</p>';
-                }
-                echo '<h3>キャッシュ設定</h3>';
-                form($id,'preview');
-                echo '<select name="mode">';
-                foreach (!empty($cfg['domain'])?[$cfg['mode']]:['proxy','fastcgi'] as $mode) echo '<option '.selected($mode,$p['mode'],false).'>'.$mode.'</option>';
-                echo '</select> <input type="number" name="minutes" min="1" max="1440" value="'.(int)$p['minutes'].'"> 分　除外パス（1行ずつ）<br><textarea name="exclude">'.esc_textarea(implode("\n",$p['exclude'])).'</textarea> ';
-                button('変更前と変更後を確認');
-                $draft = get_transient('wpctl_preview_'.$id.'_'.get_current_user_id());
-                if ($draft) {
-                    echo '<pre>'.esc_html($draft['diff']).'</pre>';
-                    form($id,'apply');
-                    echo '<input type="hidden" name="key" value="'.esc_attr($draft['key']).'">';
-                    button('この変更を検証して反映');
-                }
-            }
-            if (permitted($id,'purge_all')) {
-                echo '<details class="wc-danger"><summary>サイト全体のキャッシュ削除</summary>';
-                form($id,'purge_all');
-                echo '<label><input type="checkbox" name="confirm" required> このサイトの全キャッシュを削除する</label> ';
-                button('全削除'); echo '</details>';
-            }
-            echo '</div>';
-        }
+        if (permitted($id,'status')) direct_panel($cfg);
         if (permitted($id,'connect')) connection_panel();
         if (permitted($id,'permissions')) { panel($id,'access'); permissions_panel($id); echo '</div>'; }
         echo '</section>';
@@ -186,20 +103,6 @@ function execute($site,$op,$data) {
     global $wpdb;
     $uid = get_current_user_id();
     $draft_key = 'wpctl_draft_'.$uid;
-    $preview_key = 'wpctl_preview_'.$site.'_'.$uid;
-    if (isset(resources()[$op])) {
-        $payload=['page'=>(int)($data['page'] ?? 1),'item'=>trim($data['item'] ?? '')];
-        if ($op==='log_report') $payload['kind']=$data['kind'];
-        if ($op==='renewal') {
-            ensure(isset($data['confirm']) && in_array($data['enabled'],['0','1'],true));
-            $payload['enabled']=$data['enabled']==='1';
-        }
-        if ($op==='upstream_preview') {
-            $payload['method']=$data['method'];
-            $payload['servers']=preg_split('/\\s+/',trim($data['servers']),-1,PREG_SPLIT_NO_EMPTY);
-        }
-        return call_agent($site,$op,$payload);
-    }
     switch ($op) {
         case 'connect': return connect_site($data);
         case 'permissions': return save_permissions($site,$data);
@@ -214,7 +117,7 @@ function execute($site,$op,$data) {
             ensure(strlen($data['config']) <= 65536);
             $config = parse_config(json_decode($data['config'],true));
             delete_transient($draft_key);
-            if ($config['enabled'] && !cache_ready() && !config()['enabled']) return '先にキャッシュ連携先と操作鍵を設定してください。';
+            if ($config['enabled'] && !cache_ready() && !config()['enabled']) return '個別削除の動作を先に確認してください。';
             if ($missing = missing($config)) return ['不足している依存項目'=>$missing];
             set_transient($draft_key,['key'=>wp_generate_uuid4(),'config'=>$config,'old'=>config()],600);
             return '内容を確認して保存してください。';
@@ -241,39 +144,9 @@ function execute($site,$op,$data) {
         case 'purge':
             ensure(purge_url(trim($data['path']),isset($data['warm'])));
             return 'キャッシュ更新を予約しました。';
-        case 'purge_all':
-            ensure(isset($data['confirm']));
-            return call_agent($site,$op);
-        case 'preview':
-            delete_transient($preview_key);
-            $p = ['mode'=>$data['mode'],'minutes'=>(int)$data['minutes'],
-                'exclude'=>preg_split('/\s+/',trim($data['exclude']),-1,PREG_SPLIT_NO_EMPTY)];
-            $result = call_agent($site,$op,$p);
-            ensure(isset($result['revision'],$result['before'],$result['after']));
-            $p['revision'] = $result['revision'];
-            $p['proposed'] = hash('sha256',$result['after']);
-            set_transient($preview_key,['key'=>wp_generate_uuid4(),'policy'=>$p,'link'=>hash('sha256',serialize(sites()[$site])),
-                'diff'=>"変更前\n".$result['before']."\n変更後\n".$result['after']],600);
-            return '対象サイトと差分を確認してください。';
-        case 'apply':
-            $draft = get_transient($preview_key);
-            ensure($draft && $draft['key'] === $data['key'] && ($draft['link']??'')===hash('sha256',serialize(sites()[$site])));
-            delete_transient($preview_key);
-            $result=call_agent($site,$op,$draft['policy']);
-            if (!empty(sites()[$site]['domain']) && in_array($result['status']??'',['applied','unchanged'],true)) {
-                $actual=call_agent($site,'status');
-                ensure(($actual['revision']??'')===$draft['policy']['proposed']);
-                $cfg=sites()[$site];
-                if (!defined('WPCTL_SITES') && $draft['link']===hash('sha256',serialize($cfg))) {
-                    $cfg['minutes']=(int)$actual['minutes'];
-                    $cfg['checked']=time();
-                    store_connection($cfg);
-                }
-                return '設定ファイルを再取得して一致を確認しました。保存期間は '.(int)$actual['minutes'].' 分です。';
-            }
-            return $result;
-        case 'status':
-            return call_agent($site,$op);
+        case 'download': case 'status': case 'preview': case 'apply': case 'restore':
+            ensure(permitted($site,$op));
+            return direct_action($op,$data);
     }
     throw new \InvalidArgumentException();
 }
@@ -287,7 +160,7 @@ function submit() {
     try {
         $result = execute($site,$op,$data);
     } catch (\Throwable $e) {
-        $result = $op==='connect' ? '接続を確認できません。ドメイン、設定ファイル、管理画面 URL、連携サービスの URL・鍵、未完了の処理、自動更新の状態を確認してください。' : '入力、接続、権限、最新状態を確認してください。反映結果が不明な場合は状態確認を行ってください。';
+        $result = $op==='connect' ? '接続を確認できません。ドメイン、Nginx UI の URL、トークン、待機処理、自動更新の状態を確認してください。' : '入力、接続、権限、最新状態を確認してください。反映結果が不明な場合は状態確認を行ってください。';
     }
     set_transient('wpctl_result_'.get_current_user_id(),[$site,$op,is_string($result) ? $result : pretty($result)],120);
     $tab=['connect'=>'link','draft'=>'rules','save'=>'rules','permissions'=>'access','test'=>'home','purge'=>'home','retry'=>'home','batch'=>'home'][$op] ?? 'server';

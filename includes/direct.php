@@ -1,0 +1,232 @@
+<?php
+namespace WPCTL;
+defined('ABSPATH') || exit;
+
+function diagnose($text) {
+    if (!preg_match('/^\s*(proxy|fastcgi)_cache\s+(?!off;)[\w-]+;/m',$text)) return 'キャッシュ無効または領域未確認。保存期間だけでは有効になりません。';
+    if (cache_ready()) return '個別削除の連携あり。検証用ページで削除前後を確認してください。';
+    return '個別削除は未確認。期限切れまで旧ページが残る可能性があります。非公開化前にキャッシュを除外してください。';
+}
+function direct_panel($c) {
+    panel('local','server');
+    echo '<h3>'.esc_html(site_domain()).' のサイト設定</h3><p>対象 <code>'.esc_html($c['name']).'</code> ／ 反映時には Nginx 全体が再読み込みされます。</p>';
+    form('local','status');button('最新の設定を取得');
+    $state=unseal(get_transient('wpctl_edit_'.get_current_user_id()));
+    if ($state && permitted('local','preview') && $state['binding']===binding($c)) {
+        $s=$state['snapshot'];
+        echo '<p>'.esc_html(diagnose($s['text'])).'</p>';
+        echo '<p>反映前に原文を安全な場所に保存してください。管理画面が開けない場合は Nginx UI でこのサイトを開き、原文に戻して検証・再読み込みします。</p>';
+        form('local','download');
+        echo '<input type="hidden" name="revision" value="'.esc_attr($s['rev']).'">';
+        button('復元用の設定ファイルをダウンロード');
+        form('local','preview');
+        echo '<input type="hidden" name="revision" value="'.esc_attr($s['rev']).'">
+        <fieldset><legend>編集方法</legend><label><input type="radio" name="mode" value="simple" checked>かんたん設定</label>
+        <label><input type="radio" name="mode" value="detail">詳細設定</label>';
+        if (allowed('local','engineer') && legacy_file($s['text'])) echo '<label><input type="radio" name="mode" value="migrate">旧版の除外設定を取り込む（初回のみ）</label>';
+        if (allowed('local','engineer')) echo '<label><input type="radio" name="mode" value="raw">エンジニア設定</label>';
+        echo '</fieldset><p>かんたん設定では公開ページを10分保存し、ログイン・管理画面・フォームを除外します。既存のキャッシュ領域が必要です。</p>
+        <label>キャッシュ <select name="cache"><option value="keep">現在の領域を維持</option><option value="off">停止</option><option value="on">既存領域で有効化</option></select></label>
+        <details><summary>詳細設定の入力項目</summary><p>「詳細設定」を選ぶと反映されます。既存の独自設定は保持します。</p>
+        <p><label>既存の領域名 <input name="zone" pattern="[a-zA-Z0-9_-]+"></label>
+        <label>保存期間（分） <input type="number" name="minutes" min="1" max="1440" value="10"></label></p>
+        <p><label>除外パス（1行ずつ）<br><textarea name="exclude" rows="4">'.esc_textarea(implode("\n",config()['policy']['exclude'])).'</textarea></label></p>
+        <label>追加で除外する Cookie 名 <input name="cookie" pattern="[A-Za-z0-9_-]+"></label>
+        <label>圧縮 <select name="gzip"><option value="">既存設定</option><option>on</option><option>off</option></select></label>
+        <p>同一サイト内での転送（302） <input aria-label="転送元" name="from" placeholder="/old/"> → <input aria-label="転送先" name="to" placeholder="/new/"></p></details>';
+        if (allowed('local','engineer')) echo '<details><summary>エンジニア設定・原文</summary><p>「エンジニア設定」を選び、サイト内の設定を編集します。転送先サーバーや共有定義の変更は制限されます。</p><textarea class="large-text code" rows="20" name="raw">'.esc_textarea($s['text']).'</textarea></details>';
+        button('変更前と変更後を確認');
+        $draft=unseal(get_transient('wpctl_diff_'.get_current_user_id()));
+        if ($draft && $draft['rev']===$s['rev'] && permitted('local','apply')) {
+            echo '<h4>変更前</h4><pre>'.esc_html($s['text']).'</pre><h4>変更後</h4><pre>'.esc_html($draft['new']).'</pre>';
+            form('local','apply');echo '<input type="hidden" name="key" value="'.esc_attr($draft['key']).'">';button('検証して反映');
+        }
+    }
+    if (permitted('local','restore') && (get_option('wpctl_backup') || get_option('wpctl_pending_backup'))) {
+        form('local','restore');echo '<label><input name="confirm" required type="checkbox">前回反映直前の内容に戻す</label>';button('復元する');
+    }
+    echo '</div>';
+}
+function binding($c) {return hash('sha256',serialize($c));}
+function protected_text($text) {
+    // 構造と対象外の行は固定し、単独行の安全な値だけを編集する。
+    ensure(!preg_match('/[\x00-\x08\x0b-\x1f]/',$text));
+    return preg_replace('~^[ \t]*(?:(?:proxy|fastcgi)_cache_valid 200 [1-9][0-9]{0,3}m|gzip (?:on|off)|client_max_body_size [0-9]+[mk]?|(?:proxy|fastcgi)_(?:read|send|connect)_timeout [0-9]+s|# [A-Za-z0-9 _.-]+)(?:;)?[ \t]*\r?\n~m','',$text);
+}
+function legacy_file($text) {
+    $pattern='~^[ \t]*include[ \t]+/etc/nginx/(wpctl/([a-zA-Z0-9_-]+)/\2\.conf);[ \t]*$~m';
+    return preg_match_all($pattern,$text,$matches)===1 ? [$matches[0][0],$matches[1][0]] : [];
+}
+function migrate_text($text,$c) {
+    ensure(allowed('local','engineer'));
+    $file=legacy_file($text);
+    ensure($file && substr_count($text,'/wpctl/')===1 && strpos($text,'# wpctl begin')===false);
+    $source=api($c,'config?path='.rawurlencode($file[1]))['content']??'';
+    ensure(strpos($source,"# wp-nginxui-ctl v1\n")===0);
+    preg_match_all('~^if \(\$uri \~\* "\^(/[a-zA-Z0-9_/-]+)"\) \{ set \$wpctl_skip 1; \}$~m',$source,$paths);
+    ensure(preg_match('/^(proxy|fastcgi)_cache_valid 200 ([0-9]+)m;$/m',$source,$ttl));
+    $base=str_replace($file[0],'',$text);
+    $next=candidate($base,['mode'=>'detail','cache'=>'keep','minutes'=>$ttl[2],'exclude'=>implode("\n",$paths[1])]);
+    preg_match('~# wpctl begin\R(.*?)^[ \t]*# wpctl end~ms',$next,$block);
+    $lines=array_map('trim',explode("\n",trim($block[1])));
+    $expected="# wp-nginxui-ctl v1\n".implode("\n",$lines);
+    ensure(trim($source)===$expected || trim($source)===str_replace('|contact|inquiry|application)',')',$expected));
+    return $next;
+}
+function candidate($text,$d) {
+    ensure(substr_count($text,'# wpctl begin')===substr_count($text,'# wpctl end'));
+    ensure(!preg_match('/^\\s*include\\s+[^;]*\\/wpctl\\//m',$text) || $d['mode']==='raw');
+    if ($d['mode']==='raw') {
+        ensure(allowed('local','engineer'));
+        $new=str_replace("\r\n","\n",$d['raw']);
+        ensure(substr_count($new,'# wpctl begin')===substr_count($text,'# wpctl begin') && substr_count($new,'# wpctl end')===substr_count($text,'# wpctl end'));
+        ensure(protected_text($new)===protected_text(str_replace("\r\n","\n",$text)));
+        return $new;
+    }
+    $detail=$d['mode']==='detail';
+    ensure($detail || $d['mode']==='simple');
+    $begin='# wpctl begin';$end='# wpctl end';
+    $pattern='~^[ \t]*# wpctl begin\R.*?^[ \t]*# wpctl end\R~ms';
+    ensure(substr_count($text,$begin)===substr_count($text,$end) && substr_count($text,$begin)<=1);
+    if (preg_match($pattern,$text,$block)) {
+        ensure(!preg_match('/^\s*(?!#|set |if |gzip |(?:proxy|fastcgi)_(?:cache|no_cache))\S/m',$block[0]));
+        ensure(!preg_match('/[{}].*(?:server_name|include|_pass)\b/',$block[0]));
+    }
+    $base=preg_replace($pattern,'',$text);
+    ensure(strpos($base,$begin)===false);
+    $rx='~^([ \t]*)location\s+/\s*\{[ \t]*\R([^{}]*?)^([ \t]*)\}~m';
+    ensure(preg_match_all($rx,$base,$loc,PREG_SET_ORDER|PREG_OFFSET_CAPTURE)>=1);
+    $loc=array_values(array_filter($loc,static function($match) {
+        return preg_match('/^\s*(proxy|fastcgi)_pass\s+/m',$match[2][0]);
+    }));
+    ensure(count($loc)===1);
+    $body=$loc[0][2][0];$offset=$loc[0][2][1];
+    ensure(preg_match('/^\s*(proxy|fastcgi)_pass\s+/m',$body,$m));
+    $mode=$m[1];
+    $ttl=$detail?(int)$d['minutes']:10;
+    ensure($ttl>=1 && $ttl<=1440);
+    $lines=[$begin];
+    if ($d['cache']==='keep' && preg_match('/# wpctl begin\R\s*((?:proxy|fastcgi)_cache [\w-]+;)/',$text,$prev)) $lines[]=$prev[1];
+    if ($d['cache']!=='keep') {
+        if (preg_match('/^\s*\w+_cache\s/m',$body)) {
+            $clean=preg_replace('/^[ \t]*'.$mode.'_cache[ \t]+[\w-]+;[ \t]*\R/m','',$body,-1,$count);
+            ensure($count===1 && !preg_match('/^\s*\w+_cache\s/m',$clean));
+            $base=substr_replace($base,$clean,$offset,strlen($body));
+        }
+        $zone=$d['cache']==='off'?'off':trim($d['zone']??'');
+        ensure(preg_match('/^[A-Za-z0-9_-]+$/D',$zone));
+        $lines[]=$mode.'_cache '.$zone.';';
+    }
+    ensure(!preg_match('/^\s*(?:proxy|fastcgi)_(?:cache_valid|cache_bypass|no_cache)\s/m',$base));
+    $lines[]='set $wpctl_skip 0;';
+    $cookie=$detail?trim($d['cookie']??''):'';
+    ensure(preg_match('/^[a-zA-Z0-9_-]*$/D',$cookie));
+    foreach (['$request_method !~ "^(GET|HEAD)$"','$http_authorization != ""',
+        '$http_cookie ~* "(wordpress_|wp-postpass_|comment_author_|woocommerce_|wp_woocommerce_session_|PHPSESSID'.($cookie?'|'.$cookie:'').')"',
+        '$args != ""',
+        '$uri ~* "/(wp-admin|wp-login[.]php|wp-json|xmlrpc[.]php|cart|checkout|my-account|contact|inquiry|application)(/|$)"'] as $rule)
+        $lines[]='if ('.$rule.') { set $wpctl_skip 1; }';
+    $paths=$detail?preg_split('/\s+/',trim($d['exclude']),-1,PREG_SPLIT_NO_EMPTY):config()['policy']['exclude'];
+    if (isset($block[0])) {
+        preg_match_all('~^\\s*if \(\$uri \~\* "\^(/[a-zA-Z0-9_/-]+)"\) \{ set \$wpctl_skip 1; \}$~m',$block[0],$previous);
+        $paths=array_unique(array_merge($paths,$previous[1]));
+    }
+    ensure(count($paths)<=64);
+    foreach ($paths as $path) {
+        ensure(preg_match('~^/[a-zA-Z0-9_/-]{1,180}$~D',$path));
+        $lines[]='if ($uri ~* "^'.$path.'") { set $wpctl_skip 1; }';
+    }
+    $lines[]=$mode.'_cache_bypass $wpctl_skip $http_cache_control;';
+    $lines[]=$mode.'_no_cache $wpctl_skip $http_cache_control $upstream_http_set_cookie;';
+    $lines[]=$mode.'_cache_valid 200 '.$ttl.'m;';
+    if ($detail && !empty($d['gzip'])) {
+        ensure(in_array($d['gzip'],['on','off'],true));
+        $lines[]='gzip '.$d['gzip'].';';
+    }
+    if ($detail && !empty($d['from'])) {
+        foreach (['from','to'] as $key) ensure(preg_match('~^/[a-zA-Z0-9_-][a-zA-Z0-9_/-]*$~D',$d[$key]));
+        ensure($d['from']!==$d['to']);
+        $lines[]='if ($uri = '.$d['from'].') { return 302 '.$d['to'].'; }';
+    }
+    $lines[]=$end;
+    $indent=$loc[0][1][0].'    ';
+    return substr_replace($base,$indent.implode("\n".$indent,$lines)."\n",$offset,0);
+}
+function probe() {
+    $r=wp_safe_remote_get(home_url('/'),['timeout'=>8,'redirection'=>0,'limit_response_size'=>65536,'cookies'=>[]]);
+    $code=(int)wp_remote_retrieve_response_code($r);
+    ensure($code===200 || ($code===401 && stripos(wp_remote_retrieve_header($r,'www-authenticate'),'basic')===0));
+    return $code;
+}
+function write_site($c,$s,$text) {
+    api($c,'sites/'.rawurlencode($s['name']),['content'=>$text,'overwrite'=>true,'post_action'=>'reload_nginx']+$s['meta']);
+}
+function commit_site($c,$old,$text,$recoveryCode=null) {
+    global $wpdb;
+    $lock='wpctl_write_'.md5(home_url());
+    ensure($wpdb->get_var($wpdb->prepare('SELECT GET_LOCK(%s,0)',$lock)));
+    try {
+        $code=$recoveryCode??probe();
+        ensure(binding(saved_connection())===binding($c) && snapshot($c)['rev']===$old['rev']);
+        $backup=['snapshot'=>$old,'domain'=>$c['domain'],'ui'=>$c['ui'],'new'=>$text,'code'=>$code];
+        ensure(update_option('wpctl_pending_backup',seal($backup),false));
+        try {
+            write_site($c,$old,$text);
+            $current=snapshot($c);
+            ensure($current['text']===$text && $current['meta']===$old['meta'] && probe()===$code);
+            ensure(update_option('wpctl_backup',seal($backup),false));
+            delete_option('wpctl_pending_backup');
+            return '反映後の原文とサイト応答を確認しました。HTTP '.$code.' ／ '.diagnose($text);
+        } catch (\Throwable $e) {
+            $current=snapshot($c);
+            if ($current['rev']===$old['rev']) {
+                delete_option('wpctl_pending_backup');
+                return '反映されませんでした。旧設定を確認しました。権限と構文を確認してください。';
+            }
+            ensure($current['text']===$text && $current['meta']===$old['meta']);
+            write_site($c,$old,$old['text']);
+            ensure(snapshot($c)['rev']===$old['rev'] && probe()===$code);
+            delete_option('wpctl_pending_backup');
+            return '異常を検出し、直前の設定とサイト応答を復元しました。';
+        }
+    } finally { $wpdb->get_var($wpdb->prepare('SELECT RELEASE_LOCK(%s)',$lock)); }
+}
+function direct_action($op,$d) {
+    $c=saved_connection();
+    $uid=get_current_user_id();
+    $edit='wpctl_edit_'.$uid;$diff='wpctl_diff_'.$uid;
+    $s=snapshot($c);
+    if ($op==='download') {
+        ensure($s['rev']===$d['revision']);
+        nocache_headers();
+        header('Content-Type: application/octet-stream');
+        header('Content-Disposition: attachment; filename="wpctl-backup.conf"');
+        echo $s['text']; exit;
+    }
+    if ($op==='status') {
+        delete_transient($diff);
+        if (permitted('local','preview')) set_transient($edit,seal(['snapshot'=>$s,'binding'=>binding($c)]),600);
+        return '設定を取得しました。'.diagnose($s['text']);
+    }
+    if ($op==='restore') {
+        $b=unseal(get_option('wpctl_pending_backup'));
+        if (!$b || $b['new']!==$s['text']) $b=unseal(get_option('wpctl_backup'));
+        ensure(!empty($d['confirm']) && $b && $b['ui']===$c['ui'] && $b['domain']===$c['domain'] && $b['new']===$s['text']
+            && $b['snapshot']['path']===$s['path'] && $b['snapshot']['meta']===$s['meta']);
+        return commit_site($c,$s,$b['snapshot']['text'],$b['code']??null);
+    }
+    $state=unseal(get_transient($edit));
+    ensure($state && $state['binding']===binding($c) && $state['snapshot']['rev']===$s['rev']);
+    if ($op==='preview') {
+        delete_transient($diff);
+        ensure($d['revision']===$s['rev']);
+        $new=$d['mode']==='migrate'?migrate_text($s['text'],$c):candidate($s['text'],$d);
+        if ($new===$s['text']) return '変更はありません。';
+        set_transient($diff,seal(['key'=>wp_generate_uuid4(),'rev'=>$s['rev'],'new'=>$new,'raw'=>in_array($d['mode'],['raw','migrate'],true)]),600);
+        return '変更内容を確認してください。まだ反映されていません。';
+    }
+    $draft=unseal(get_transient($diff));
+    ensure($op==='apply' && $draft && $draft['key']===$d['key'] && $draft['rev']===$s['rev'] && (!$draft['raw'] || allowed('local','engineer')));
+    delete_transient($edit);delete_transient($diff);
+    return commit_site($c,$s,$draft['new']);
+}
