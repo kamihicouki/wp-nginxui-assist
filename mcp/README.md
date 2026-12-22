@@ -18,3 +18,13 @@ Node.js 20 以上でこのディレクトリから `npm ci --ignore-scripts` を
 - nginx_diagnose は接続状態の閲覧、nginx_preview は設定の検証権限を使います。保存時間の変更案を返します。サーバーへの反映・復元・任意の設定転送は提供しません。
 
 通常の npm test はツール一覧、状態、ルール、履歴を確認します。テスト用の書き込みは隔離された localhost だけで実施します。
+
+## 巡回とデプロイ連携
+
+管理権限 manage_options と wpctl_local_purge が必要です。巡回を開始する前に対象環境を確認してください。
+
+- crawl_start に毎回新しい UUID v4 の request_id を指定します。scope は all / popular / sitemap / paths、mode は missing（既定）または force。paths では同一サイトの絶対パスを最大500件指定します。
+- crawl_status が返す run を指定し、crawl_control で pause / resume / cancel を実行します。操作ごとに別の request_id を使います。
+- CI からは WordPress アプリケーションパスワードで認証し、HTTPS の /wp-json/wp-nginxui-assist/v1/crawl に JSON を POST できます。Idempotency-Key に UUID v4 を渡し、通信失敗時は同じ値で再送します。直近100件の再送は新しい巡回を起動しません。GET で状態を確認できます。
+- 全削除後の送信例は {"command":"start","scope":"all","mode":"missing"} です。Nginx UI の削除を自動監視しないため、デプロイ完了後に呼び出してください。
+- アクセス集計は同じ名前空間の /traffic に {"views":{"/news/":400},"adaptive":false} を PUT して置換できます。manage_options と wpctl_local_config が必要です。

@@ -42,3 +42,4 @@ jobs:
           wp eval-file "$GITHUB_WORKSPACE/tests/connection.php"
           wp eval-file "$GITHUB_WORKSPACE/tests/wordpress.php"
           wp eval-file "$GITHUB_WORKSPACE/tests/assist.php"
+          wp eval-file "$GITHUB_WORKSPACE/tests/crawl.php"

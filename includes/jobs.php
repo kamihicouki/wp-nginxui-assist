@@ -6,6 +6,7 @@ function install() {
     global $wpdb;
     require_once ABSPATH.'wp-admin/includes/upgrade.php';
     install_dependencies();
+    crawl_install();
     dbDelta("CREATE TABLE {$wpdb->prefix}wpctl_jobs (
         id char(64) NOT NULL,
         generation char(36) NOT NULL,
@@ -193,6 +194,8 @@ function tick($immediate=false) {
             if ($wpdb->get_var("SELECT 1 FROM $table WHERE attempts < 5 $eligible AND priority=1000 AND due<=UNIX_TIMESTAMP() LIMIT 1"))
                 schedule(time()+1);
         }
+        if ($runner || $worker || (defined('WP_CLI') && WP_CLI)) crawl_tick($deadline);
+        elseif ((crawl_state()['state']??'')==='running') schedule(time()+2);
     } finally {
         $wpdb->get_var($wpdb->prepare('SELECT RELEASE_LOCK(%s)',$lock));
     }

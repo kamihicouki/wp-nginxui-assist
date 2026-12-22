@@ -176,8 +176,9 @@ http {{
                 shutil.copy(Path(__file__).resolve().parents[1] / 'includes' / name, plugin)
             mapping=''
             if refresh:
-                mapping,config=config.split('}\n',1)
-                mapping+='}\n'
+                while config.startswith('map '):
+                    block,config=config.split('}\n',1)
+                    mapping+=block+'}\n'
             gate = plugin / 'public-revision.php'
             gate.write_text(gate.read_text().replace('<?php','<?php file_put_contents(__DIR__."/calls","x",FILE_APPEND);',1))
             (root / 'nginx.conf').write_text(f"""
@@ -260,6 +261,14 @@ http {{
             else:
                 self.assertEqual(get('news/'), ('MISS', b'after'))
             self.assertEqual(get('news/'), ('HIT', b'after'))
+            if refresh:
+                for name, policy in [('sample.js','no-cache'),('bundle.1234567890abcdef.js','immutable'),('sample.js?ver=12','no-cache')]:
+                    loc='wp-content/themes/test/'+name
+                    file=root / loc.split('?')[0]
+                    file.parent.mkdir(parents=True,exist_ok=True)
+                    file.write_bytes(b'test')
+                    with urlopen(f'http://127.0.0.1:{proxy}/{loc}') as r:
+                        self.assertIn(policy,r.headers.get('Cache-Control',''))
             for ext in ['png','css','js']:
                 path = 'wp-content/uploads/2026/12/sample.' + ext
                 file = root / path

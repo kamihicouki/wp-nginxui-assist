@@ -28,7 +28,7 @@ function api_target($r) {
 }
 function assist_routes() {
     $defs=[
-        'status'=>['GET','monitor'],'targets'=>['GET','draft'],'refresh'=>['POST','purge'],
+        'traffic'=>['PUT','apply'],'crawl'=>['GET,POST','purge'],'status'=>['GET','monitor'],'targets'=>['GET','draft'],'refresh'=>['POST','purge'],
         'jobs'=>['GET','monitor'],'jobs/(?P<job>[a-f0-9-]{36})'=>['GET','monitor'],
         'jobs/(?P<job>[a-f0-9-]{36})/retry'=>['POST','purge'],'verify'=>['POST','purge'],
         'rules'=>['GET,PUT','draft'],'nginx'=>['GET','status'],'nginx/preview'=>['POST','preview']
@@ -60,6 +60,12 @@ function assist_request($route,$r) {
     $table=$wpdb->prefix.'wpctl_jobs';
     $cfg=config();
     switch ($route) {
+        case 'traffic': ensure(is_array($r->get_json_params())); return crawl_save_views($r->get_json_params());
+        case 'crawl':
+            ensure(current_user_can('manage_options'));
+            if ($r->get_method()==='GET') return crawl_status();
+            ensure(is_array($r->get_json_params()));
+            return crawl_control(['request_id'=>$r->get_header('Idempotency-Key')]+$r->get_json_params());
         case 'status':
             return ['site'=>site_domain(),'ready'=>cache_ready(),'enabled'=>$cfg['enabled'],'automatic'=>$cfg['automatic']??true,
                 'queue'=>$wpdb->get_results("SELECT phase,COUNT(*) AS total,MIN(due) AS due FROM $table GROUP BY phase"),

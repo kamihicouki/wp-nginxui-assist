@@ -12,6 +12,7 @@ namespace WPCTL;
 defined('ABSPATH') || exit;
 require_once __DIR__.'/includes/rules.php';
 require_once __DIR__.'/includes/jobs.php';
+require_once __DIR__.'/includes/crawl.php';
 require_once __DIR__.'/includes/connection.php';
 require_once __DIR__.'/includes/guidance.php';
 require_once __DIR__.'/includes/admin.php';

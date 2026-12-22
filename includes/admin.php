@@ -10,7 +10,7 @@ function permitted($site,$op) {
     if (in_array($op,['preview','apply','status','restore'],true) && !saved_connection()) return false;
     if (in_array($op,['purge','batch','retry'],true) && !cache_ready()) return false;
     if ($op==='status' && (allowed('local','config') || allowed('local','restore'))) return true;
-    $caps=['draft'=>'rules','save'=>'rules','test'=>'rules','export'=>'rules','monitor'=>'monitor','status'=>'view','download'=>'config','preview'=>'config','apply'=>'config','restore'=>'restore','purge'=>'purge','batch'=>'purge','retry'=>'purge'];
+    $caps=['draft'=>'rules','save'=>'rules','test'=>'rules','export'=>'rules','monitor'=>'monitor','status'=>'view','download'=>'config','preview'=>'config','apply'=>'config','restore'=>'restore','purge'=>'purge','traffic'=>'config','crawl'=>'purge','batch'=>'purge','retry'=>'purge'];
     return isset($caps[$op]) && allowed($site,$caps[$op]);
 }
 
@@ -61,6 +61,8 @@ function screen() {
             form($id,'purge');
             echo '<label>パス <input type="text" name="path" required value="'.esc_attr(requested_path()).'"></label> <label><input type="checkbox" name="warm">削除後に再生成</label> ';
             button('このページを更新');
+            crawl_panel();
+            crawl_views_panel();
             echo '<details><summary>一括再生成・再試行</summary>';
             if (config()['warm']) {
                 form($id,'batch');
@@ -139,6 +141,8 @@ function execute($site,$op,$data) {
         case 'test':
             ensure(current_user_can('read_post',(int)$data['post_id']));
             return inspect_post((int)$data['post_id'],$data['event']);
+        case 'traffic': return crawl_save_views($data+['adaptive'=>false]);
+        case 'crawl': return crawl_control(['request_id'=>wp_generate_uuid4()]+$data);
         case 'batch':
             ensure(permitted($site,'purge') && isset($data['confirm']) && config()['warm']);
             ensure(!wp_next_scheduled('wpctl_batch'));
@@ -178,7 +182,7 @@ function submit() {
         }
     }
     set_transient('wpctl_result_'.get_current_user_id(),[$site,$op,is_string($result) ? $result : pretty($result)],120);
-    $tab=['connect'=>'link','draft'=>'rules','save'=>'rules','permissions'=>'access','test'=>'home','purge'=>'home','retry'=>'home','batch'=>'home'][$op] ?? 'server';
+    $tab=['connect'=>'link','draft'=>'rules','save'=>'rules','permissions'=>'access','test'=>'home','purge'=>'home','retry'=>'home','traffic'=>'home','crawl'=>'home','batch'=>'home'][$op] ?? 'server';
     wp_safe_redirect(add_query_arg('section',$site.'-'.$tab,admin_url('admin.php?page=wpctl')));
     exit;
 }
