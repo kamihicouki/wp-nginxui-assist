@@ -29,8 +29,8 @@ add_action('admin_bar_menu',__NAMESPACE__.'\\toolbar',999);
 function workspace_assets($hook) {
     if ($hook!=='toplevel_page_wpctl') return;
     $base=plugin_dir_url(dirname(__DIR__).'/wp-nginxui-ctl.php');
-    wp_enqueue_style('wpctl',$base.'assets/admin.css',[],'0.8.2');
-    wp_enqueue_script('wpctl',$base.'assets/admin.js',[],'0.8.2',true);
+    wp_enqueue_style('wpctl',$base.'assets/admin.css',[],'0.8.3');
+    wp_enqueue_script('wpctl',$base.'assets/admin.js',[],'0.8.3',true);
 }
 add_action('admin_enqueue_scripts',__NAMESPACE__.'\\workspace_assets');
 

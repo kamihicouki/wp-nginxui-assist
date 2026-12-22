@@ -12,3 +12,40 @@ function asset_revision($root,$uri) {
     if (realpath($file)!==$file || !is_file($file) || !is_readable($file)) return false;
     return @hash_file('sha256',$file);
 }
+
+// 公開サイトでは対象ファイルだけを内部照合し、HTML は従来の経路に戻す。
+function public_asset_gate($base,$body) {
+    ensure(preg_match('~^\s*proxy_pass\s+(https?://[a-zA-Z0-9_.:-]+/?);~m',$body,$m));
+    ensure(!preg_match('/^\s*(auth_request|proxy_cache_key)\s/m',$base));
+    ensure(strpos($base,'/__wpctl_asset')===false);
+    $gate=<<<'NGINX'
+# wpctl auth begin
+location = /__wpctl_asset {
+    internal;
+    if ($wpctl_asset = 0) { return 204; }
+    proxy_cache off;
+    proxy_method GET;
+    proxy_pass_request_body off;
+    proxy_pass_request_headers off;
+    proxy_set_header Content-Length "";
+    proxy_set_header Host $host;
+    proxy_set_header X-WPCTL-Path $request_uri;
+    proxy_pass UPSTREAM/wp-content/plugins/wp-nginxui-ctl/includes/public-revision.php;
+}
+# wpctl auth end
+NGINX;
+    return explode("\n",str_replace('UPSTREAM',rtrim($m[1],'/'),$gate));
+}
+
+function public_asset_pattern() {
+    return '(?!.*?/(?i:private|protected|restricted)/)'.asset_pattern();
+}
+
+function public_cookie_block() {
+    return "    # wpctl cookies begin\n".
+        '    set $wpctl_cookie $http_cookie;'."\n".
+        '    set $wpctl_request "$request_method:$http_authorization:$request_uri";'."\n".
+        '    if ($wpctl_request ~ "^(GET|HEAD)::'.public_asset_pattern().'$") { set $wpctl_cookie ""; }'."\n".
+        '    proxy_set_header Cookie $wpctl_cookie;'."\n".
+        "    # wpctl cookies end\n";
+}
