@@ -3,6 +3,13 @@
 require_once __DIR__.'/static.php';
 header('Cache-Control: no-store');
 $uri=$_SERVER['HTTP_X_WPCTL_PATH']??'';
+if (strpos($_SERVER['HTTP_X_WPCTL_REBUILD']??'','v1:')===0 && strpos($uri,'.')===false) {
+    require_once __DIR__.'/refresh-ticket.php';
+    $_SERVER['HTTP_X_WPCTL_REBUILD']=substr($_SERVER['HTTP_X_WPCTL_REBUILD'],3);
+    wpctl_refresh_ticket($uri);
+    http_response_code(204);
+    exit;
+}
 // HTML はパスごとの世代だけを照合し、本文や WordPress を読み込まない。
 if (strlen($uri)<=1500 && preg_match('#^/(?!/)[a-zA-Z0-9%_/~-]*$#D',$uri)) {
     $file=dirname(__DIR__,3).'/cache/wpctl/'.hash('sha256',$uri);

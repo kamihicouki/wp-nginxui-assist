@@ -156,18 +156,30 @@ http {{
                 proc.wait(timeout=5)
 
     def test_public_assets(self):
+        self.check_assets(False)
+
+    def test_refresh(self):
+        self.check_assets(True)
+
+    def check_assets(self, refresh):
         import shutil
         from contextlib import ExitStack
         from urllib.error import HTTPError
         origin, proxy = port(), port()
-        config = subprocess.check_output(['php', str(Path(__file__).with_name('public.php'))], text=True)
+        config = subprocess.check_output(['php', str(Path(__file__).with_name('public.php'))]+(['refresh'] if refresh else []), text=True)
         with tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
             root = Path(tmp).resolve()
             (root / 'logs').mkdir()
             plugin = root / 'wp-content/plugins/wp-nginxui-assist/includes'
             plugin.mkdir(parents=True)
-            for name in ('static.php', 'public-revision.php'):
+            for name in ('static.php', 'public-revision.php','refresh-ticket.php'):
                 shutil.copy(Path(__file__).resolve().parents[1] / 'includes' / name, plugin)
+            mapping=''
+            if refresh:
+                mapping,config=config.split('}\n',1)
+                mapping+='}\n'
+            gate = plugin / 'public-revision.php'
+            gate.write_text(gate.read_text().replace('<?php','<?php file_put_contents(__DIR__."/calls","x",FILE_APPEND);',1))
             (root / 'nginx.conf').write_text(f"""
 daemon off;
 pid logs/nginx.pid;
@@ -181,6 +193,7 @@ http {{
     scgi_temp_path scgi;
     uwsgi_temp_path uwsgi;
     proxy_cache_path cache keys_zone=demo:1m;
+    {mapping}
     server {{
         listen 127.0.0.1:{proxy};
         {config.replace('127.0.0.1:8443', f'127.0.0.1:{origin}')}
@@ -198,8 +211,9 @@ http {{
                             break
                     except OSError:
                         time.sleep(.02)
-            def get(path, cookie=False):
+            def get(path, cookie=False, **extra):
                 headers = {'Cookie':'wordpress_logged_in_demo=yes'} if cookie else {}
+                headers.update(extra)
                 with urlopen(Request(f'http://127.0.0.1:{proxy}/{path}',headers=headers),timeout=3) as r:
                     return r.headers['X-WPCTL-Cache'], r.read()
             import hashlib
@@ -214,7 +228,37 @@ http {{
             cache = root / 'wp-content/cache/wpctl'
             cache.mkdir(parents=True)
             (cache / hashlib.sha256(b'/news/').hexdigest()).write_text('1'*32)
-            self.assertEqual(get('news/'), ('MISS', b'after'))
+            if refresh:
+                from concurrent.futures import ThreadPoolExecutor
+                self.assertEqual(get('news/'),('HIT', b'first'))
+                self.assertFalse((plugin / 'calls').exists())
+                with self.assertRaises(HTTPError) as denied:
+                    get('news/', **{'X-WPCTL-Rebuild':'f'*64})
+                self.assertEqual(denied.exception.code,403)
+                denied.exception.close()
+                tickets=cache/'tickets'
+                tickets.mkdir()
+                nonce='a'*64
+                (tickets/('refresh-'+hashlib.sha256((nonce+'\n/news/').encode()).hexdigest())).touch()
+                headers={'X-WPCTL-Rebuild':nonce}
+                article.write_text('<?php http_response_code(503);')
+                with self.assertRaises(HTTPError) as failed:
+                    get('news/',**headers)
+                self.assertEqual(failed.exception.code,503)
+                failed.exception.close()
+                self.assertEqual(get('news/'),('HIT',b'first'))
+                article.write_text('<?php touch(__DIR__."/started");usleep(1200000);echo "after";')
+                with ThreadPoolExecutor() as pool:
+                    future=pool.submit(get,'news/',**headers)
+                    for _ in range(100):
+                        if (root/'news/started').exists():break
+                        time.sleep(.01)
+                    self.assertTrue((root/'news/started').exists())
+                    self.assertEqual(get('news/'),('HIT',b'first'))
+                    self.assertFalse(future.done())
+                    self.assertEqual(future.result(),('BYPASS',b'after'))
+            else:
+                self.assertEqual(get('news/'), ('MISS', b'after'))
             self.assertEqual(get('news/'), ('HIT', b'after'))
             for ext in ['png','css','js']:
                 path = 'wp-content/uploads/2026/12/sample.' + ext
