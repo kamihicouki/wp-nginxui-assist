@@ -1,1 +1,1 @@
-{"name":"wp-nginxui-assist-mcp","private":true,"type":"module","version":"0.8.8","engines":{"node":">=20"},"scripts":{"start":"node server.mjs","test":"node test.mjs"},"dependencies":{"@modelcontextprotocol/sdk":"^1.32.3","zod":"^4.6.7"}}
+{"name":"wp-nginxui-assist-mcp","private":true,"type":"module","version":"0.8.9","engines":{"node":">=20"},"scripts":{"start":"node server.mjs","test":"node test.mjs"},"dependencies":{"@modelcontextprotocol/sdk":"^1.32.3","zod":"^4.6.7"}}
