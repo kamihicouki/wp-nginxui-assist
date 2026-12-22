@@ -31,6 +31,7 @@ function rule_review($old,$new) {
     echo '<p>ルール '.count($old['rules']).' 件 → '.count($new['rules']).' 件。';
     echo $new['enabled']?'次の更新から自動削除します。':'自動削除は停止します。';
     echo $new['warm']?'再生成は各ルールに従います。':'全ルールが削除のみになります。';
+    echo ' 事前生成の待ち時間 '.warm_timeout($old).' 秒 → '.warm_timeout($new).' 秒。';
     echo ' 保存だけではキャッシュを削除しません。</p>';
     foreach ($new['rules'] as $r) echo '<p>'.esc_html(rule_title($r).' ／ '.($new['warm']?actions()[$r['action']]:'削除のみ').' ／ 優先度 '.$r['priority']).'</p>';
     echo '<details><summary>設定の変更前と変更後を比較</summary><pre>'.esc_html(pretty($old)."\n→\n".pretty($new)).'</pre></details></div>';
@@ -44,6 +45,9 @@ function editor($site) {
         echo '<label><input type="checkbox" name="'.$key.'" '.checked(true,$c[$key],false).'>'.$v[0].'</label>';
         help_tip($v[0],$v[1]);
     }
+    echo '<p><label>事前生成のタイムアウト <input type="number" class="small-text" name="warm_timeout" min="5" max="60" required value="'.warm_timeout($c).'"> 秒</label>（5〜60秒、標準25秒）';
+    help_tip('事前生成の待ち時間','ページの取得1回ごとの上限です。時間切れで再試行が続く場合は長くしてください。長くすると他のページの生成が遅れる場合があります。キャッシュの保存期間は変わりません。');
+    echo '</p>';
     echo '<p>変更したいルールを開いてください。同じページが重なったときは優先度の高い方、同じ優先度なら上のルールを使います。</p>';
     $count=count($c['rules']);
     if ($count<100) $c['rules'][]=['type'=>'','event'=>'post','targets'=>['self'],'priority'=>50,'action'=>'now'];

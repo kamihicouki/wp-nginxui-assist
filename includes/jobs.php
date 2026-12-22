@@ -85,7 +85,7 @@ function warm($path) {
     }
     $home = wp_parse_url(home_url());
     $url = $home['scheme'].'://'.$home['host'].(isset($home['port']) ? ':'.$home['port'] : '').$path;
-    $response = wp_safe_remote_get($url,['redirection'=>0,'timeout'=>10,'limit_response_size'=>4194304,'cookies'=>[]]);
+    $response = wp_safe_remote_get($url,['redirection'=>0,'timeout'=>warm_timeout(config()),'limit_response_size'=>4194304,'cookies'=>[]]);
     ensure(wp_remote_retrieve_response_code($response) === 200);
 }
 
@@ -106,7 +106,7 @@ function tick() {
         $server=generation_active() && !$worker?" AND phase != 'warm'":'';
         $jobs = $wpdb->get_results($wpdb->prepare("SELECT * FROM $table WHERE due <= %d $server AND attempts < 5 ORDER BY priority DESC,due,id LIMIT 10",time()));
         foreach ($jobs as $j) {
-            if ($worker && microtime(true)>=$deadline) break;
+            if (($worker || $j->phase==='warm') && microtime(true)>=$deadline) break;
             $where = ['id'=>$j->id,'generation'=>$j->generation];
             if ($j->owner ? !user_can((int)$j->owner,'wpctl_local_purge') : !config()['enabled']) {
                 record_job($j,'権限または自動更新の停止');

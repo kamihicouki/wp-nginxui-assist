@@ -7,7 +7,7 @@ function cache_request($path,$key='') {
     ensure(valid_path($path) && wp_parse_url(home_url(),PHP_URL_SCHEME)==='https');
     $home=wp_parse_url(home_url());
     $url='https://'.$home['host'].(isset($home['port'])?':'.$home['port']:'').$path;
-    $args=['redirection'=>0,'timeout'=>10,'cookies'=>[],'limit_response_size'=>2097152];
+    $args=['redirection'=>0,'timeout'=>$key==='' ? warm_timeout(config()) : 10,'cookies'=>[],'limit_response_size'=>2097152];
     if ($key!=='') {
         $args['method']='PURGE';
         $args['headers']=['X-WPCTL-Purge'=>$key];

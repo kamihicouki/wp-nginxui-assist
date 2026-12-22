@@ -134,7 +134,7 @@ function ticket_request($path,$encoding) {
             }
         }
         $r=wp_safe_remote_get(home_url().$path,[
-            'redirection'=>0,'cookies'=>[],'timeout'=>15,'limit_response_size'=>4194304,
+            'redirection'=>0,'cookies'=>[],'timeout'=>warm_timeout(config()),'limit_response_size'=>4194304,
             'headers'=>['X-WPCTL-Warm'=>$token,'Accept-Encoding'=>$encoding],
             'decompress'=>false,
         ]);
