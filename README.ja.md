@@ -1,4 +1,4 @@
-# WP Nginx UI Assist 0.9.0
+# WP Nginx UI Assist 0.9.1
 
 WordPress 5.9 以上、PHP 7.4 以上、sodium、単一サイト向け。WordPress から HTTPS で Nginx UI のサイト API に直接接続します。独自エージェントは不要です。Nginx UI v3.0.6 を隔離環境で検証しています。
 
