@@ -150,3 +150,73 @@ http {{
             finally:
                 proc.terminate()
                 proc.wait(timeout=5)
+
+    def test_public_assets(self):
+        import shutil
+        from contextlib import ExitStack
+        from urllib.error import HTTPError
+        origin, proxy = port(), port()
+        config = subprocess.check_output(['php', str(Path(__file__).with_name('public.php'))], text=True)
+        with tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
+            root = Path(tmp).resolve()
+            (root / 'logs').mkdir()
+            plugin = root / 'wp-content/plugins/wp-nginxui-ctl/includes'
+            plugin.mkdir(parents=True)
+            for name in ('static.php', 'public-revision.php'):
+                shutil.copy(Path(__file__).resolve().parents[1] / 'includes' / name, plugin)
+            (root / 'nginx.conf').write_text(f"""
+daemon off;
+pid logs/nginx.pid;
+error_log logs/error.log;
+events {{}}
+http {{
+    access_log off;
+    client_body_temp_path body;
+    proxy_temp_path proxy;
+    fastcgi_temp_path fastcgi;
+    scgi_temp_path scgi;
+    uwsgi_temp_path uwsgi;
+    proxy_cache_path cache keys_zone=demo:1m;
+    server {{
+        listen 127.0.0.1:{proxy};
+        {config.replace('127.0.0.1:8443', f'127.0.0.1:{origin}')}
+    }}
+}}
+""")
+            for number, cmd in [(origin, ['php','-S', f'127.0.0.1:{origin}']),
+                                (proxy, [os.environ['TEST_NGINX'],'-p',str(root)+'/', '-c','nginx.conf','-e','stderr'])]:
+                proc = stack.enter_context(subprocess.Popen(cmd, cwd=root, stderr=subprocess.DEVNULL))
+                stack.callback(proc.terminate)
+                for _ in range(100):
+                    self.assertIsNone(proc.poll())
+                    try:
+                        with socket.create_connection(('127.0.0.1',number),timeout=.2):
+                            break
+                    except OSError:
+                        time.sleep(.02)
+            def get(path, cookie=False):
+                headers = {'Cookie':'wordpress_logged_in_demo=yes'} if cookie else {}
+                with urlopen(Request(f'http://127.0.0.1:{proxy}/{path}',headers=headers),timeout=3) as r:
+                    return r.headers['X-WPCTL-Cache'], r.read()
+            for ext in ['png','css','js']:
+                path = 'wp-content/uploads/2026/12/sample.' + ext
+                file = root / path
+                file.parent.mkdir(parents=True,exist_ok=True)
+                file.write_bytes(b'old')
+                stamp = file.stat().st_mtime
+                self.assertEqual(get(path), ('MISS', b'old'))
+                self.assertEqual(get(path), ('HIT', b'old'))
+                file.write_bytes(b'new')
+                os.utime(file,(stamp,stamp))
+                self.assertEqual(get(path,True), ('MISS', b'new'))
+                self.assertEqual(get(path), ('HIT', b'new'))
+                file.unlink()
+                with self.assertRaises(HTTPError) as err:
+                    get(path)
+                self.assertEqual(err.exception.code,404)
+                err.exception.close()
+            for path in ['wp-content/uploads/private/img.png','wp-content/uploads/2026/12/private/img.png','wp-admin/index.html']:
+                (root / path).parent.mkdir(parents=True,exist_ok=True)
+                (root / path).write_bytes(b'file')
+                for logged in (True,False):
+                    self.assertEqual(get(path,logged)[0],'BYPASS')

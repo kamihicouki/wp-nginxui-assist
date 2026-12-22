@@ -26,10 +26,10 @@ function direct_panel($c) {
         if (allowed('local','engineer') && legacy_file($s['text'])) echo '<label><input type="radio" name="mode" value="migrate">旧版の除外設定を取り込む（初回のみ）</label>';
         if (allowed('local','engineer')) echo '<label><input type="radio" name="mode" value="raw">エンジニア設定</label>';
         echo '</fieldset><p>かんたん設定では公開ページを10分保存し、ログイン・管理画面・フォームを除外します。既存のキャッシュ領域が必要です。</p>
-        <label>キャッシュ <select name="cache"><option value="keep">現在の領域を維持</option><option value="off">停止</option><option value="on">既存領域で有効化</option><option value="basic">Basic 認証を毎回確認して有効化</option></select></label>
+        <label>キャッシュ <select name="cache"><option value="keep">現在の領域を維持</option><option value="off">停止</option><option value="on">公開サイトで有効化（既存領域）</option><option value="basic">Basic 認証を毎回確認して有効化</option></select></label>
         <p>Basic 認証モードは転送先の認証が必須です。認証済みの閲覧者ごとに公開ページを保存し、更新時に URL の世代を切り替えます。旧データは期限切れで消えます。停止してからプラグインを削除してください。</p>
         <p><input type="hidden" name="assets" value="off"><label><input type="checkbox" name="assets" value="on" '.checked(strpos($s['text'],'# wpctl static')!==false,true,false).'> ログイン中も公開画像・CSS・JavaScript・フォントをキャッシュする</label></p>
-        <p>Basic 認証モード専用です。テーマ、プラグイン、wp-includes、年月別の uploads が対象です。ファイルの変更は次の取得時に検出します。閲覧制限付きのファイルがある場合は有効にしないでください。</p>
+        <p>通常の公開サイトと Basic 認証の両方で使えます。固定の転送先とキャッシュ領域、Nginx の auth_request が必要です。テーマ、プラグイン、wp-includes、年月別の uploads が対象です。ファイルの変更は次の取得時に検出します。閲覧制限付きのファイルがある場合は有効にしないでください。</p>
         <details><summary>詳細設定の入力項目</summary><p>「詳細設定」を選ぶと反映されます。既存の独自設定は保持します。</p>
         <p><label>既存の領域名 <input name="zone" pattern="[a-zA-Z0-9_-]+"></label>
         <label>保存期間（分） <input type="number" name="minutes" min="1" max="1440" value="10"></label></p>
@@ -99,22 +99,27 @@ function candidate($text,$d) {
 CONF;
     $cookies.="\n";
     $assetCookies=str_replace('    proxy_set_header Cookie', '    if ($request_uri ~ "^'.asset_pattern().'$") { set $wpctl_cookie ""; }'."\n".'    proxy_set_header Cookie',$cookies);
-    $text=str_replace([$assetCookies,$cookies],'',$text);
+    $text=str_replace([$assetCookies,$cookies,public_cookie_block()],'',$text);
     ensure(strpos($text,'# wpctl cookies')===false);
     $authPattern='~^[ \t]*# wpctl auth begin\R.*?^[ \t]*# wpctl auth end\R~ms';
     ensure(substr_count($text,'# wpctl auth begin')===substr_count($text,'# wpctl auth end') && substr_count($text,'# wpctl auth begin')<=1);
-    $wasGated=preg_match($authPattern,$text,$authBlock);
-    ensure($wasGated===substr_count($text,'# wpctl auth begin'));
-    if ($wasGated) {
-        ensure(preg_match('/^\\s*proxy_cache ([\\w-]+);/m',explode('# wpctl begin',$text,2)[1]??'',$oldZone));
+    $hasGate=preg_match($authPattern,$text,$authBlock);
+    ensure($hasGate===substr_count($text,'# wpctl auth begin'));
+    $wasPublic=$hasGate && strpos($authBlock[0],'location = /__wpctl_asset {')!==false;
+    $wasGated=$hasGate && !$wasPublic;
+    if ($hasGate) {
+        if ($wasGated) ensure(preg_match('/^\\s*proxy_cache ([\\w-]+);/m',explode('# wpctl begin',$text,2)[1]??'',$oldZone));
         $text=preg_replace($authPattern,'',$text);
-        if ($d['cache']==='keep') { $d['cache']='basic'; $d['zone']=$oldZone[1]; }
+        if ($wasGated && $d['cache']==='keep') { $d['cache']='basic'; $d['zone']=$oldZone[1]; }
     }
     $gated=$d['cache']==='basic';
+    $assets=$d['cache']!=='off' && (($d['assets']??(strpos($text,'# wpctl static')!==false?'on':'off'))==='on');
+    $public=$assets && !$gated;
+    $inspect=$gated || $public;
     $pattern='~^[ \t]*# wpctl begin\R.*?^[ \t]*# wpctl end\R~ms';
     ensure(substr_count($text,$begin)===substr_count($text,$end) && substr_count($text,$begin)<=1);
     if (preg_match($pattern,$text,$block)) {
-        ensure(!preg_match('/^\s*(?!#|set |if |gzip |auth_request(?:_set)? |add_header (?:X-WPCTL-Cache|Cache-Control) |(?:proxy|fastcgi)_(?:cache|no_cache))\S/m',$block[0]));
+        ensure(!preg_match('/^\s*(?!#|set |if |gzip |auth_request(?:_set)? |add_header (?:X-WPCTL-Cache|Cache-Control) |proxy_set_header Cookie |(?:proxy|fastcgi)_(?:cache|no_cache))\S/m',$block[0]));
         ensure(!preg_match('/[{}].*(?:server_name|include|_pass)\b/',$block[0]));
     }
     $base=preg_replace($pattern,'',$text);
@@ -128,6 +133,14 @@ CONF;
     $body=$loc[0][2][0];$offset=$loc[0][2][1];
     ensure(preg_match('/^\s*(proxy|fastcgi)_pass\s+/m',$body,$m));
     $mode=$m[1];
+    if ($wasPublic || $public) {
+        ensure($mode==='proxy');
+        $publicGate=public_asset_gate($base,$body);
+        if ($wasPublic) {
+            $prefix=$loc[0][1][0].'    ';
+            ensure($authBlock[0]===$prefix.implode("\n".$prefix,$publicGate)."\n");
+        }
+    }
     if ($wasGated || $gated) {
         ensure($mode==='proxy');
         $gate=gated_text($base,$body,$wasGated?$oldZone[1]:$d['zone']);
@@ -161,34 +174,56 @@ CONF;
         $lines[]=$mode.'_cache '.$zone.';';
     }
     ensure(!preg_match('/^\s*(?:proxy|fastcgi)_(?:cache_valid|cache_bypass|no_cache)\s/m',$base));
-    if ($gated) {
-        $lines[]='auth_request /__wpctl_auth;';
+    if ($public) {
+        ensure(preg_match('/^\s*proxy_cache (?!off;)[\w-]+;/m',implode("\n",$lines)."\n".$body));
+        // 既存の proxy_set_header が属する階層を保ち、他のヘッダーを落とさない。
+        $before=substr($base,0,$loc[0][0][1]);
+        preg_match_all('/^\s*server\s*\{/m',$before,$servers,PREG_OFFSET_CAPTURE);
+        $start=$servers[0]?end($servers[0])[1]:0;
+        $prefix=substr($before,$start);
+        ensure(!preg_match('/^\s*proxy_set_header\s+Cookie\s/im',$body."\n".$prefix));
+        $atServer=!preg_match('/^\s*proxy_set_header\s/m',$body) &&
+            preg_match('/^'.preg_quote($loc[0][1][0],'/').'proxy_set_header\s+/m',$prefix);
+        if (!$atServer) {
+            $lines[]='set $wpctl_cookie $http_cookie;';
+            $lines[]='set $wpctl_request "$request_method:$http_authorization:$request_uri";';
+            $lines[]='proxy_set_header Cookie $wpctl_cookie;';
+        }
+        $lines[]='set $wpctl_asset 0;';
+        $gate=$publicGate;
+    }
+    if ($inspect) {
+        $lines[]=$gated?'auth_request /__wpctl_auth;':'auth_request /__wpctl_asset;';
         $lines[]='auth_request_set $wpctl_readonly $upstream_http_x_wpctl_readonly;';
         $lines[]='auth_request_set $wpctl_rev $upstream_http_x_wpctl_revision;';
-        $lines[]='proxy_cache_key "wpctl:$scheme:$host:$request_uri:$wpctl_rev";';
+        $lines[]='proxy_cache_key "'.($gated?'wpctl':'wpctl-public').':$scheme:$host:$request_uri:$wpctl_rev";';
         $lines[]='add_header X-WPCTL-Cache $upstream_cache_status always;';
     }
     $lines[]='set $wpctl_skip 0;';
     $cookie=$detail?trim($d['cookie']??''):'';
     ensure(preg_match('/^[a-zA-Z0-9_-]*$/D',$cookie));
-    $assets=$gated && (($d['assets']??(strpos($text,'# wpctl static')!==false?'on':'off'))==='on');
-    if ($gated) {
+    if ($inspect) {
         $lines[]='if ($uri ~ "[.]") { set $wpctl_skip 1; }';
         $lines[]='if ($request_uri ~ "[?]") { set $wpctl_skip 1; }';
         if ($assets) {
+            if ($public) $lines[]='if ($uri ~* "^/(wp-content|wp-includes)/") { set $wpctl_skip 1; }';
             $lines[]='# wpctl static';
             $lines[]='set $wpctl_browser_policy "";';
-            $lines[]='if ($request_uri ~ "^'.asset_pattern().'$") { set $wpctl_skip 0; set $wpctl_cookie ""; set $wpctl_browser_policy "private, no-store"; }';
+            $match=$public?'$wpctl_request ~ "^(GET|HEAD)::'.public_asset_pattern():'$request_uri ~ "^'.asset_pattern();
+            $lines[]='if ('.$match.'$") { '.($public?'set $wpctl_asset 1; ':'').'set $wpctl_skip 0; set $wpctl_cookie ""; set $wpctl_browser_policy "private, no-store"; }';
             $lines[]='add_header Cache-Control $wpctl_browser_policy always;';
         }
+    }
+    if ($gated) {
         $lines[]='if ($http_authorization !~* "^Basic ") { set $wpctl_skip 1; }';
         $lines[]='if ($http_x_wpctl_warm ~ "^[a-f0-9]{64}$") { set $wpctl_skip 0; }';
     } else $lines[]='if ($http_authorization != "") { set $wpctl_skip 1; }';
     $conditions=['$request_method !~ "^(GET|HEAD)$"',
         '$http_cookie ~* "(wordpress_|wp-postpass_|comment_author_|woocommerce_|wp_woocommerce_session_|PHPSESSID'.($cookie?'|'.$cookie:'').')"',
         '$uri ~* "/(wp-admin|wp-login[.]php|wp-json|xmlrpc[.]php|cart|checkout|my-account|contact|inquiry|application)(/|$)"'];
-    if (!$gated) $conditions[]='$args != ""';
-    foreach ($conditions as $rule) $lines[]='if ('.$rule.') { set $wpctl_skip 1; }';
+    if (!$inspect) $conditions[]='$args != ""';
+    if ($public) $conditions[]='$uri ~* "/(private|protected|restricted)(/|$)"';
+    foreach ($conditions as $rule) $lines[]='if ('.($public?str_replace('$http_cookie','$wpctl_cookie',$rule):$rule).') { set $wpctl_skip 1; }';
     $paths=$detail?preg_split('/\s+/',trim($d['exclude']),-1,PREG_SPLIT_NO_EMPTY):config()['policy']['exclude'];
     if (isset($block[0])) {
         preg_match_all('~^\\s*if \(\$uri \~\* "\^(/[a-zA-Z0-9_/-]+)"\) \{ set \$wpctl_skip 1; \}$~m',$block[0],$previous);
@@ -200,7 +235,7 @@ CONF;
         $lines[]='if ($uri ~* "^'.$path.'") { set $wpctl_skip 1; }';
     }
     $lines[]=$mode.'_cache_bypass $wpctl_skip $http_cache_control;';
-    $lines[]=$mode.'_no_cache $wpctl_skip $http_cache_control $upstream_http_set_cookie'.($gated?' $wpctl_readonly':'').';';
+    $lines[]=$mode.'_no_cache $wpctl_skip $http_cache_control $upstream_http_set_cookie'.($inspect?' $wpctl_readonly':'').';';
     $lines[]=$mode.'_cache_valid 200 '.$ttl.'m;';
     if ($detail && !empty($d['gzip'])) {
         ensure(in_array($d['gzip'],['on','off'],true));
@@ -212,9 +247,13 @@ CONF;
         $lines[]='if ($uri = '.$d['from'].') { return 302 '.$d['to'].'; }';
     }
     $lines[]=$end;
-    if ($gated) $lines=array_merge($lines,$gate);
+    if ($inspect) $lines=array_merge($lines,$gate);
     $indent=$loc[0][1][0].'    ';
     $result=substr_replace($base,$indent.implode("\n".$indent,$lines)."\n",$offset,0);
+    if ($public) {
+        if ($atServer) $result=substr_replace($result,public_cookie_block(),$loc[0][0][1],0);
+        return $result;
+    }
     if (!$gated) return $result;
     $result=substr_replace($result,$assets?$assetCookies:$cookies,strpos($result,$anchor)+strlen($anchor),0);
     return str_replace('if ($http_cookie ~*','if ($wpctl_cookie ~*',$result);
@@ -234,6 +273,7 @@ function commit_site($c,$old,$text,$recoveryCode=null) {
     ensure($wpdb->get_var($wpdb->prepare('SELECT GET_LOCK(%s,0)',$lock)));
     try {
         $code=$recoveryCode??probe();
+        if (strpos($text,'location = /__wpctl_asset {')!==false) ensure($code===200);
         ensure(binding(saved_connection())===binding($c) && snapshot($c)['rev']===$old['rev']);
         $backup=['snapshot'=>$old,'domain'=>$c['domain'],'ui'=>$c['ui'],'new'=>$text,'code'=>$code];
         ensure(update_option('wpctl_pending_backup',seal($backup),false));
@@ -243,7 +283,7 @@ function commit_site($c,$old,$text,$recoveryCode=null) {
             ensure($current['text']===$text && $current['meta']===$old['meta'] && probe()===$code);
             ensure(update_option('wpctl_backup',seal($backup),false));
             delete_option('wpctl_pending_backup');
-            if (isset($c['generation']) && strpos($text,'# wpctl auth begin')===false) {
+            if (isset($c['generation']) && strpos($text,'location = /__wpctl_auth {')===false) {
                 unset($c['generation'],$c['background']);
                 update_option('wpctl_direct',seal($c),false);
             }
