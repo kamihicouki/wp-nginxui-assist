@@ -259,7 +259,14 @@ function prioritize_edit($id,$paths) {
 }
 
 function enqueue_edit($id,$paths) {
-    return enqueue(prioritize_edit($id,$paths));
+    $paths=prioritize_edit($id,$paths);
+    $immediate=$paths && reset($paths)['priority']===1000 && refresh_active()
+        && (!generation_active() || background_active());
+    $saved=enqueue($paths,0,null,$immediate);
+    if ($immediate) {
+        add_action('shutdown',__NAMESPACE__.'\\dispatch_edit',PHP_INT_MAX);
+    }
+    return $saved;
 }
 
 function skip_unchanged($id,$new,$before) {

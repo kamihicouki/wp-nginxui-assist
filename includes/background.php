@@ -111,28 +111,32 @@ function ticket_path($path) {
         && !preg_match('/%(?![89A-Fa-f][0-9a-fA-F])/',$path) && preg_match('//u',rawurldecode($path))===1;
 }
 
-function ticket_request($path,$encoding,$nonce='',$expected='') {
-    ensure(can_warm($path,$expected?array_merge(config(),['warm'=>true]):config()) && ticket_path($path));
-    ensure(home_url()==='https://'.site_domain());
+function issue_tickets($path,$token,&$files) {
     $dir=ticket_dir();
     ensure(is_dir($dir) || wp_mkdir_p($dir));
     ensure(realpath($dir)===$dir);
+    foreach ([$path,'/wp-content/plugins/wp-nginxui-assist/includes/check-basic.php','/wp-content/plugins/wp-nginxui-ctl/includes/check-basic.php'] as $uri) {
+        foreach (['1.0','1.1'] as $version) {
+            $name=sha1($token.'GET '.$uri.' HTTP/'.$version);
+            foreach ([time(),time()+15] as $ts) {
+                $file=$dir.'/'.$name.'-'.wp_date('YmdHi',$ts);
+                if (in_array($file,$files,true)) continue;
+                $fp=fopen($file,'xb');
+                ensure($fp!==false);
+                fclose($fp);
+                $files[]=$file;
+            }
+        }
+    }
+}
+
+function ticket_request($path,$encoding,$nonce='',$expected='') {
+    ensure(can_warm($path,$expected?array_merge(config(),['warm'=>true]):config()) && ticket_path($path));
+    ensure(home_url()==='https://'.site_domain());
     $token=bin2hex(random_bytes(32));
     $files=[];
     try {
-        foreach ([$path,'/wp-content/plugins/wp-nginxui-assist/includes/check-basic.php','/wp-content/plugins/wp-nginxui-ctl/includes/check-basic.php'] as $uri) {
-            foreach (['1.0','1.1'] as $version) {
-                $name=sha1($token.'GET '.$uri.' HTTP/'.$version);
-                foreach ([time(),time()+15] as $ts) {
-                    $file=$dir.'/'.$name.'-'.wp_date('YmdHi',$ts);
-                    if (in_array($file,$files,true)) continue;
-                    $fp=fopen($file,'xb');
-                    ensure($fp!==false);
-                    fclose($fp);
-                    $files[]=$file;
-                }
-            }
-        }
+        issue_tickets($path,$token,$files);
         $r=wp_safe_remote_get(home_url().$path,[
             'redirection'=>0,'cookies'=>[],'timeout'=>warm_timeout(config()),'limit_response_size'=>4194304,
             'headers'=>['X-WPCTL-Warm'=>$token,'Accept-Encoding'=>$encoding]+($nonce?['X-WPCTL-Rebuild'=>$nonce]:[]),
