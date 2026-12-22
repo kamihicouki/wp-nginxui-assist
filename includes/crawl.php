@@ -11,6 +11,7 @@ function crawl_table() {
 function crawl_install() {
     global $wpdb;
     $table=crawl_table();
+    if ($wpdb->get_var($wpdb->prepare('SHOW TABLES LIKE %s',$wpdb->esc_like($table)))===$table) return;
     ensure($wpdb->query("CREATE TABLE IF NOT EXISTS $table (
         run char(36) NOT NULL, digest char(64) NOT NULL, path text NOT NULL,
         priority int NOT NULL, due bigint NOT NULL DEFAULT 0,
@@ -239,6 +240,8 @@ function crawl_tick($deadline) {
     wp_cache_delete('wpctl_crawl','options');
     $s=crawl_state();
     if (($s['state']??'')!=='running') return;
+    // PHP が途中終了しても次の定期処理で再開できるようにする。
+    schedule(time()+180);
     $run=$s['run'];
     $key='wpctl_scan_'.$run;
     $scan=get_option($key,[]);
@@ -253,6 +256,7 @@ function crawl_tick($deadline) {
             update_option($key,$scan,false);
         }
         for ($i=0;$i<10 && microtime(true)<$deadline;$i++) {
+            if ($i>0 && $deadline-microtime(true)<min(30,warm_timeout(config()))) break;
             wp_cache_delete('wpctl_crawl','options');
             if (get_option('wpctl_crawl')!==$s) return;
             if ($wpdb->get_var("SELECT 1 FROM {$wpdb->prefix}wpctl_jobs WHERE attempts<5 AND due<=UNIX_TIMESTAMP() LIMIT 1")) break;

@@ -19,6 +19,7 @@ $hidden=wp_insert_post(['post_title'=>'Secret warm','post_status'=>'publish','po
 $seen=[];
 add_filter('pre_http_request',function($old,$args,$url) use (&$seen) {
     $seen[]=$url;
+    if (strpos($url,'/slow/')!==false) return new WP_Error('timeout');
     return ['response'=>['code'=>200],'headers'=>['X-WPCTL-Cache'=>count($seen)===1?'MISS':'HIT'],'body'=>''];
 },1,3);
 foreach (['//othersite','/wp-admin/','/contact/','/secret/?x=1','/%2fattack'] as $path)
@@ -29,7 +30,7 @@ $s=WPCTL\crawl_control($start);
 expect_crawl($s['total']===2 && WPCTL\crawl_control($start)['run']===$s['run'],'deduplicate');
 foreach (['pause','resume'] as $action) {
     WPCTL\crawl_control(['command'=>$action,'run'=>$s['run'],'request_id'=>wp_generate_uuid4()]);
-    WPCTL\crawl_tick(microtime(true)+5);
+    WPCTL\crawl_tick(microtime(true)+40);
     if ($action==='pause') expect_crawl(!$seen,'paused');
 }
 $s=WPCTL\crawl_status();
@@ -38,10 +39,10 @@ foreach (['all','sitemap'] as $scope) {
     $s=WPCTL\crawl_control(['command'=>'start','request_id'=>wp_generate_uuid4(),'scope'=>$scope]);
     WPCTL\enqueue(['/'=>['action'=>'now','priority'=>1000]]);
     $seen=[];
-    WPCTL\crawl_tick(microtime(true)+5);
+    WPCTL\crawl_tick(microtime(true)+40);
     expect_crawl(!$seen,'edit first');
     $wpdb->query("TRUNCATE TABLE {$wpdb->prefix}wpctl_jobs");
-    for ($i=0;$i<30 && WPCTL\crawl_state()['state']==='running';$i++) WPCTL\crawl_tick(microtime(true)+5);
+    for ($i=0;$i<30 && WPCTL\crawl_state()['state']==='running';$i++) WPCTL\crawl_tick(microtime(true)+40);
     expect_crawl(WPCTL\crawl_state()['state']==='done' && in_array(get_permalink($public),$seen,true)
         && !in_array(get_permalink($hidden),$seen,true),$scope.' only public');
 }
@@ -63,6 +64,12 @@ $run=$r->get_data()['run'];
 expect_crawl(crawl_api_test('POST',$params,$id)->get_data()['run']===$run,'webhook retry');
 expect_crawl(crawl_api_test('POST',['command'=>'cancel','run'=>wp_generate_uuid4()],wp_generate_uuid4())->get_status()===400,'stale control');
 expect_crawl(crawl_api_test('POST',['command'=>'cancel','run'=>$run],wp_generate_uuid4())->get_data()['state']==='cancelled','cancel');
+$retry=WPCTL\crawl_control(['request_id'=>wp_generate_uuid4(),'command'=>'start','scope'=>'paths','paths'=>['/slow/','/ok/']]);
+WPCTL\crawl_add($retry['run'],'/slow/',900);
+WPCTL\tick();
+$progress=WPCTL\crawl_status();
+expect_crawl($progress['counts']['waiting']===1 && $progress['counts']['hit']===1 && wp_next_scheduled('wpctl_tick'),'CLI continues after a single timeout');
+WPCTL\crawl_control(['request_id'=>wp_generate_uuid4(),'command'=>'cancel','run'=>$retry['run']]);
 delete_option("wpctl_refresh_domain");
 wp_delete_post($public,true);
 wp_delete_post($hidden,true);

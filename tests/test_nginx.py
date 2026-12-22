@@ -262,12 +262,17 @@ http {{
                 self.assertEqual(get('news/'), ('MISS', b'after'))
             self.assertEqual(get('news/'), ('HIT', b'after'))
             if refresh:
+                (root / 'restricted').mkdir()
+                (root / 'restricted/index.php').write_text('<?php header("Cache-Control: private, no-store"); echo "test";')
+                with urlopen(f'http://127.0.0.1:{proxy}/restricted/') as r:
+                    self.assertEqual(r.headers.get_all('Cache-Control'), ['private, no-store'])
                 for name, policy in [('sample.js','no-cache'),('bundle.1234567890abcdef.js','immutable'),('sample.js?ver=12','no-cache')]:
                     loc='wp-content/themes/test/'+name
                     file=root / loc.split('?')[0]
                     file.parent.mkdir(parents=True,exist_ok=True)
                     file.write_bytes(b'test')
                     with urlopen(f'http://127.0.0.1:{proxy}/{loc}') as r:
+                        self.assertEqual(len(r.headers.get_all('Cache-Control')),1)
                         self.assertIn(policy,r.headers.get('Cache-Control',''))
             for ext in ['png','css','js']:
                 path = 'wp-content/uploads/2026/12/sample.' + ext
