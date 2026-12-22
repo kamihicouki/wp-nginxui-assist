@@ -8,7 +8,7 @@ if (base.protocol !== 'https:' || base.username || base.password || base.search 
     !user || user.includes(':') || !password) throw Error('HTTPS の WordPress ホーム URL と専用認証を指定してください。');
 base.pathname = base.pathname.replace(/\/$/, '') + '/wp-json/wp-nginxui-assist/v1/';
 const auth = 'Basic ' + Buffer.from(user + ':' + password).toString('base64');
-const server = new McpServer({name:'wp-nginxui-assist', version:'0.8.9'});
+const server = new McpServer({name:'wp-nginxui-assist', version:'0.9.0'});
 function tool(name, description, inputSchema, method, path) {
   server.registerTool(name, {description, inputSchema, annotations:{readOnlyHint:method==='GET'}}, async (args) => {
     const {job,request_id,...body}=args;
