@@ -1,4 +1,5 @@
 <?php
+function add_action() {}
 define('ABSPATH',__DIR__);
 require dirname(__DIR__).'/includes/rules.php';
 require dirname(__DIR__).'/includes/static.php';

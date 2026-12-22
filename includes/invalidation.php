@@ -38,14 +38,16 @@ function verify_public_pages($c,$path) {
     ensure(strpos($site['text'],'# wpctl public pages')!==false && $c['domain']===site_domain());
     cache_request($path);
     ensure(cache_request($path)==='HIT');
-    rotate_page($path);
-    ensure(cache_request($path)==='MISS' && cache_request($path)==='HIT');
+    if (refresh_active()) refresh_html($path);
+    else rotate_page($path);
+    ensure(refresh_active() || cache_request($path)==='MISS' && cache_request($path)==='HIT');
     ensure(binding(saved_connection())===binding($c) && snapshot($c)['rev']===$site['rev']);
     if (empty($c['public_pages'])) {
         $c['public_pages']=true;
         unset($c['purge_key']);
         ensure(update_option('wpctl_direct',seal($c),false));
     }
+    if (refresh_active()) return '圧縮・非圧縮の置換と HIT を確認しました。';
     return '世代の変更後に MISS → HIT を確認し、公開ページの個別更新を有効にしました。';
 }
 function invalidate($path) {
@@ -53,6 +55,7 @@ function invalidate($path) {
     $c=saved_connection();
     if (generation_active() || !empty($c['public_pages'])) {
         ensure(($c['domain']??'')===site_domain());
+        if (refresh_active()) return '旧版を維持して再生成を予約しました';
         rotate_page($path);
         return '旧キャッシュを無効化しました';
     }

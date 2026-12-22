@@ -6,6 +6,13 @@ foreach (['rules','generation','static','direct'] as $f) require dirname(__DIR__
 $d=['mode'=>'detail','cache'=>'on','assets'=>'on','pages'=>'on','zone'=>'demo','minutes'=>10,'exclude'=>"/checkout\n/wp-content/themes/club"];
 foreach (['',"    proxy_set_header Host \$host;\n"] as $headers) {
     $base=$headers."    location / {\n        proxy_pass http://127.0.0.1:8443;\n    }\n";
+    if (isset($argv[1])) {
+        $fast=['refresh'=>'on']+$d;
+        $new=WPCTL\candidate($base,$fast);
+        if (WPCTL\candidate($new,['cache'=>'keep']+$fast)!==$new) throw new Exception('refresh repeat');
+        if ($headers) {echo $new;exit;}
+        continue;
+    }
     $config=WPCTL\candidate($base,$d);
     if (WPCTL\candidate($config,['cache'=>'keep']+$d)!==$config) throw new Exception('repeat');
     foreach ([['cache'=>'off'],['assets'=>'off','pages'=>'off']] as $off) {

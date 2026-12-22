@@ -41,11 +41,13 @@ function direct_panel($c) {
         if (allowed('local','engineer')) echo '<label><input type="radio" name="mode" value="raw">エンジニア設定</label>';
         echo '</fieldset><p>かんたん設定では設定済みの保存期間を使い、ログイン・管理画面・フォームを除外します。既存のキャッシュ領域が必要です。</p>
         <label>キャッシュ <select name="cache"><option value="keep">現在の領域を維持</option><option value="off">停止</option><option value="on">公開サイトで有効化（既存領域）</option><option value="basic">Basic 認証を毎回確認して有効化</option></select></label>
-        <p>Basic 認証モードは転送先の認証が必須です。認証済みの閲覧者ごとに公開ページを保存し、更新時に URL の世代を切り替えます。旧データは期限切れで消えます。停止してからプラグインを削除してください。</p>
+        <p>Basic 認証モードは転送先の認証が必須です。裏で置換する場合は認証済み利用者が同じ公開HTMLを共有します。利用者ごとに内容が異なるサイトでは有効にしないでください。停止してからプラグインを削除してください。</p>
         <p><input type="hidden" name="pages" value="off"><label><input type="checkbox" name="pages" value="on" '.checked(strpos($s['text'],'# wpctl public pages')!==false,true,false).'> 公開サイトのページを URL ごとに更新する</label></p>
-        <p>外部 PURGE は不要です。公開ページの取得ごとに転送先の PHP で世代を確認します。反映後に「接続設定」で動作を検証してください。Basic 認証モードでは専用の世代管理を使います。</p>
+        <p>外部 PURGE は不要です。下の「公開HTMLを裏で置換する」を有効にすると、通常のHTML取得時に転送先への世代確認が不要になります。反映後に「接続設定」で動作を検証してください。Basic 認証モードでは専用の世代管理を使います。</p>
         <p><input type="hidden" name="assets" value="off"><label><input type="checkbox" name="assets" value="on" '.checked(strpos($s['text'],'# wpctl static')!==false,true,false).'> ログイン中も公開画像・CSS・JavaScript・フォントをキャッシュする</label></p>
         <p>通常の公開サイトと Basic 認証の両方で使えます。固定の転送先とキャッシュ領域、Nginx の auth_request が必要です。テーマ、プラグイン、wp-includes、年月別の uploads が対象です。ファイルの変更は次の取得時に検出します。閲覧制限付きのファイルがある場合は有効にしないでください。</p>
+        <p><input type="hidden" name="refresh" value="off"><label><input type="checkbox" name="refresh" value="on" '.checked(strpos($s['text'],'# wpctl refresh')!==false,true,false).'> 公開HTMLを裏で置換する</label></p>
+        <p>公開ページ設定またはBasic認証のバックグラウンド生成が必要です。更新時は旧版を配信し、生成に成功した圧縮方式から切り替えます。削除のみのルールも新しい内容で置換します。非公開化やURL変更時はNginx UIで旧URLを除外し、再読み込みします。除外に失敗した場合は保存を止めます。</p>
         <details><summary>詳細設定の入力項目</summary><p>「詳細設定」を選ぶと反映されます。既存の独自設定は保持します。</p>
         <p><label>既存の領域名 <input name="zone" value="'.esc_attr($fields['zone']??'').'" pattern="[a-zA-Z0-9_-]+"></label>
         <label>保存期間（分） <input type="number" name="minutes" min="1" max="1440" value="'.esc_attr($fields['minutes']).'"></label></p>
@@ -109,7 +111,12 @@ V1;
         "\n".$mode.'_no_cache $wpctl_skip $http_cache_control $upstream_http_set_cookie;'.
         "\n".$mode.'_cache_valid 200 '.$ttl.'m;';
 }
+require_once __DIR__.'/refresh.php';
 function candidate($text,$d) {
+    if (($d['mode']??'')==='raw') return base_candidate($text,$d);
+    return refresh_candidate($text,$d);
+}
+function base_candidate($text,$d) {
     ensure(substr_count($text,'# wpctl begin')===substr_count($text,'# wpctl end'));
     ensure(!preg_match('/^\\s*include\\s+[^;]*\\/wpctl\\//m',$text) || $d['mode']==='raw');
     if ($d['mode']==='raw') {
@@ -339,6 +346,10 @@ function commit_site($c,$old,$text,$recoveryCode=null) {
                 if ($code===200) ensure(hash_file('sha256',dirname(__DIR__).'/assets/admin.css')===hash('sha256',wp_remote_retrieve_body($asset)));
             }
             ensure(update_option('wpctl_backup',seal($backup),false));
+            preg_match_all('/^ *if \(\$uri = "([^"]+)"\) .*# wpctl private$/m',$text,$blocked);
+            update_option('wpctl_blocked_paths',$blocked[1],false);
+            if (strpos($text,'# wpctl refresh')!==false) update_option('wpctl_refresh_domain',site_domain(),false);
+            else delete_option('wpctl_refresh_domain');
             delete_option('wpctl_pending_backup');
             if (!empty($c['public_pages']) && strpos($text,'# wpctl public pages')===false) {
                 unset($c['public_pages']);
@@ -385,6 +396,9 @@ function direct_action($op,$d) {
         if (!$b || $b['new']!==$s['text']) $b=unseal(get_option('wpctl_backup'));
         ensure(!empty($d['confirm']) && $b && $b['ui']===$c['ui'] && $b['domain']===$c['domain'] && $b['new']===$s['text']
             && $b['snapshot']['path']===$s['path'] && $b['snapshot']['meta']===$s['meta']);
+        foreach (get_option('wpctl_blocked_paths',[]) as $uri) {
+            ensure(strpos($b['snapshot']['text'],'if ($uri = "'.$uri.'") { set $wpctl_skip 1; } # wpctl private')!==false);
+        }
         return commit_site($c,$s,$b['snapshot']['text'],$b['code']??null);
     }
     $state=unseal(get_transient($edit));
@@ -392,6 +406,7 @@ function direct_action($op,$d) {
     if ($op==='preview') {
         delete_transient($diff);
         ensure($d['revision']===$s['rev']);
+        if (($d['refresh']??'')==='on' && ($d['cache']==='basic' || ($d['cache']==='keep' && strpos($s['text'],'location = /__wpctl_auth {')!==false))) ensure(background_active());
         $new=$d['mode']==='migrate'?migrate_text($s['text'],$c):candidate($s['text'],$d);
         if ($new===$s['text']) return '変更はありません。';
         set_transient($diff,seal(['key'=>wp_generate_uuid4(),'rev'=>$s['rev'],'new'=>$new,'raw'=>in_array($d['mode'],['raw','migrate'],true)]),600);

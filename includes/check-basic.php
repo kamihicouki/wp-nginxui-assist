@@ -40,6 +40,13 @@ if (strpos($path,'.')!==false) {
     http_response_code(204);
     exit;
 }
+if (strpos($_SERVER['HTTP_X_WPCTL_REBUILD']??'','v1:')===0) {
+    require_once __DIR__.'/refresh-ticket.php';
+    $_SERVER['HTTP_X_WPCTL_REBUILD']=substr($_SERVER['HTTP_X_WPCTL_REBUILD'],3);
+    wpctl_refresh_ticket($path);
+    http_response_code(204);
+    exit;
+}
 $file=$dir.hash('sha256',$path);
 $revision=is_file($file)?file_get_contents($file):'initial';
 if ($revision!=='initial' && !preg_match('/^[0-9a-f]{32}$/D',(string)$revision)) {

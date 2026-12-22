@@ -108,13 +108,14 @@ function tick() {
         $deadline=microtime(true)+40;
         if ($worker && wp_doing_cron() && !repair_apache()) { schedule(time()+60); return; }
         $server=generation_active() && !$worker?" AND phase != 'warm'":'';
-        $jobs = $wpdb->get_results($wpdb->prepare("SELECT * FROM $table WHERE due <= %d $server AND attempts < 5 ORDER BY (phase='warm'),priority DESC,due,id LIMIT 10",time()));
+        $order=refresh_active()?"priority DESC,due,id":"(phase='warm'),priority DESC,due,id";
+        $jobs = $wpdb->get_results($wpdb->prepare("SELECT * FROM $table WHERE due <= %d $server AND attempts < 5 ORDER BY $order LIMIT 10",time()));
         // 同じワーカー内で無効化を先に済ませ、残り時間で即時生成する。
         while ($jobs) {
             $j=array_shift($jobs);
             if ($j->phase==='warm' && !$wpdb->get_var($wpdb->prepare(
                 "SELECT 1 FROM $table WHERE id=%s AND generation=%s AND phase='warm'",$j->id,$j->generation))) continue;
-            if (($worker || $j->phase==='warm') && microtime(true)>=$deadline) break;
+            if (($worker || refresh_active() || $j->phase==='warm') && microtime(true)>=$deadline) break;
             $where = ['id'=>$j->id,'generation'=>$j->generation];
             if ($j->owner ? !user_can((int)$j->owner,'wpctl_local_purge') : !config()['enabled']) {
                 record_job($j,'権限または自動更新の停止');
@@ -122,22 +123,31 @@ function tick() {
                 continue;
             }
             try {
+                if (refresh_active() && in_array(rawurldecode($j->path),get_option('wpctl_blocked_paths',[]),true)) {
+                    record_job($j,'公開停止により共有対象外');
+                    $wpdb->delete($table,$where);
+                    continue;
+                }
                 if ($j->phase === 'warm') {
                     if (can_warm($j->path,config())) {
-                        if ($worker) record_job($j,background_warm($j->path));
+                        if (refresh_active()) record_job($j,refresh_html($j->path));
+                        elseif ($worker) record_job($j,background_warm($j->path));
                         else {
                             warm($j->path);
                             record_job($j,'再生成要求成功');
                         }
                     } else record_job($j,'対象外');
                 } else {
-                    record_job($j,invalidate($j->path));
+                    if (refresh_active() && $j->phase==='purge') {
+                        record_job($j,refresh_html($j->path));
+                    } else record_job($j,invalidate($j->path));
                     if ($j->phase !== 'purge') {
                         $changed=$wpdb->update($table,['phase'=>'warm','due'=>time()+($j->phase === 'later' ? 300 : 0),'attempts'=>0],$where);
                         if ($changed && $j->phase==='now' && ($worker || (wp_doing_cron() && !generation_active()))) {
                             $j->phase='warm';
                             $j->attempts=0;
-                            $jobs[]=$j;
+                            if (refresh_active()) array_unshift($jobs,$j);
+                            else $jobs[]=$j;
                         }
                         continue;
                     }

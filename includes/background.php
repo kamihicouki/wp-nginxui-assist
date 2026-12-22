@@ -111,8 +111,8 @@ function ticket_path($path) {
         && !preg_match('/%(?![89A-Fa-f][0-9a-fA-F])/',$path) && preg_match('//u',rawurldecode($path))===1;
 }
 
-function ticket_request($path,$encoding) {
-    ensure(can_warm($path,config()) && ticket_path($path));
+function ticket_request($path,$encoding,$nonce='',$expected='') {
+    ensure(can_warm($path,$expected?array_merge(config(),['warm'=>true]):config()) && ticket_path($path));
     ensure(home_url()==='https://'.site_domain());
     $dir=ticket_dir();
     ensure(is_dir($dir) || wp_mkdir_p($dir));
@@ -135,12 +135,13 @@ function ticket_request($path,$encoding) {
         }
         $r=wp_safe_remote_get(home_url().$path,[
             'redirection'=>0,'cookies'=>[],'timeout'=>warm_timeout(config()),'limit_response_size'=>4194304,
-            'headers'=>['X-WPCTL-Warm'=>$token,'Accept-Encoding'=>$encoding],
+            'headers'=>['X-WPCTL-Warm'=>$token,'Accept-Encoding'=>$encoding]+($nonce?['X-WPCTL-Rebuild'=>$nonce]:[]),
             'decompress'=>false,
         ]);
         ensure(wp_remote_retrieve_response_code($r)===200);
         $status=wp_remote_retrieve_header($r,'X-WPCTL-Cache');
-        ensure(in_array($status,['MISS','HIT','EXPIRED'],true));
+        if ($expected) ensure(wp_remote_retrieve_header($r,'X-WPCTL-Build')===$expected);
+        else ensure(in_array($status,['MISS','HIT','EXPIRED','STALE','UPDATING'],true));
         return $status;
     } finally {
         foreach ($files as $file) unlink($file);
@@ -175,7 +176,7 @@ function setup_background($c,$data) {
         ensure(basic_anonymous('/')===401);
         $message=$result.'。サーバーでの事前生成を有効にしました。';
     } else {
-        ensure($data['background']==='disable');
+        ensure($data['background']==='disable' && !refresh_active());
         $message='管理画面での再生成に戻しました。';
     }
     ensure(binding(saved_connection())===binding($c));
@@ -218,8 +219,9 @@ if (defined('WP_CLI') && WP_CLI) {
         }
     });
     \WP_CLI::add_command('wpctl warm',function(){
-        if (!background_active()) \WP_CLI::error('事前生成が有効ではありません。');
-        if (!repair_apache()) \WP_CLI::error('認証設定を確認してください。');
+        $public=refresh_active() && !empty(saved_connection()['public_pages']) && !generation_active();
+        if (!$public && !background_active()) \WP_CLI::error('事前生成が有効ではありません。');
+        if (!$public && !repair_apache()) \WP_CLI::error('認証設定を確認してください。');
         tick();
         \WP_CLI::success('事前生成キューを処理しました。結果は更新履歴で確認してください。');
     });
