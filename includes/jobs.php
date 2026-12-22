@@ -50,27 +50,41 @@ function enqueue($paths, $owner = 0, $generation=null) {
 function register_events() {
     if (!config()['enabled'] || !cache_ready()) return;
     track_changes();
-    $before = [];
-    $capture = function($id) use (&$before) {
+    $before = $previous = [];
+    $capture = function($id,$data=[]) use (&$before,&$previous) {
         if (wp_is_post_revision($id)) return;
-        $before[$id] = plan($id,'post',config());
+        $old=get_post($id);
+        if (!$old) return;
+        if ($old->post_status==='publish') $previous[$id]=path_of(get_permalink($old));
+        $full=current_filter()==='before_delete_post' || changes_membership($old,$data);
+        $before[$id] = plan($id,'post',config(),$full);
     };
-    add_action('pre_post_update',$capture);
+    add_action('pre_post_update',$capture,10,2);
     add_action('before_delete_post',$capture);
-    $flush = function($id) use (&$before) {
+    $flush = function($id,$post=null,$update=true) use (&$before,&$previous) {
         if (current_filter()!=='deleted_post' && wp_is_post_revision($id)) return;
         // deleted_post の時点では WordPress のオブジェクトキャッシュに投稿が残る。
-        $new = current_filter()==='deleted_post' ? [] : plan($id,'post',config());
+        $new = current_filter()==='deleted_post' ? [] : plan($id,'post',config(),!$update);
         global $wpctl_meta,$wpctl_structural;
         $prior=$before[$id]??[];
         if (!empty($wpctl_meta[$id]) && empty($wpctl_structural[$id]) && current_filter()!=='deleted_post') $prior=[];
         foreach ($prior as $path=>$rule) {
             if (!isset($new[$path])) $new[$path] = ['priority'=>$rule['priority'],'action'=>'purge'];
         }
-        if (!skip_unchanged($id,$new,$before[$id]??[])) enqueue($new);
-        unset($before[$id]);
+        if (!skip_unchanged($id,$new,$before[$id]??[])) {
+            if (current_filter()==='deleted_post') enqueue($new);
+            else enqueue_edit($id,$new);
+        }
+        // 旧URLを参照先から取り除く。ほかのページが同じ投稿に持つ依存は残す。
+        if (!empty($previous[$id]) && get_option('wpctl_links_schema') &&
+            (current_filter()==='deleted_post' || get_post_status($id)!=='publish' ||
+            get_post_field('post_password',$id)!=='' || $previous[$id]!==path_of(get_permalink($id)))) {
+            global $wpdb;
+            $wpdb->delete($wpdb->prefix.'wpctl_links',['target'=>dep_key($previous[$id])]);
+        }
+        unset($before[$id],$previous[$id]);
     };
-    add_action('wp_after_insert_post',$flush,99);
+    add_action('wp_after_insert_post',$flush,99,3);
     add_action('deleted_post',$flush,99);
     foreach (events() as $event) {
         if ($event === 'post') continue;
@@ -109,10 +123,15 @@ function tick() {
         if ($worker && wp_doing_cron() && !repair_apache()) { schedule(time()+60); return; }
         $server=generation_active() && !$worker?" AND phase != 'warm'":'';
         $order=refresh_active()?"priority DESC,due,id":"(phase='warm'),priority DESC,due,id";
-        $jobs = $wpdb->get_results($wpdb->prepare("SELECT * FROM $table WHERE due <= %d $server AND attempts < 5 ORDER BY $order LIMIT 10",time()));
+        $live=refresh_active() && ($worker || wp_doing_cron());
+        $jobs=$live ? [] : $wpdb->get_results($wpdb->prepare("SELECT * FROM $table WHERE due <= %d $server AND attempts < 5 ORDER BY $order LIMIT 10",time()));
+        $remaining=10;
         // 同じワーカー内で無効化を先に済ませ、残り時間で即時生成する。
-        while ($jobs) {
-            $j=array_shift($jobs);
+        while ($jobs || ($live && $remaining-- > 0)) {
+            // 生成中に届いた編集を次の関連URLより先に処理する。
+            $j=$jobs ? array_shift($jobs) : $wpdb->get_row($wpdb->prepare(
+                "SELECT * FROM $table WHERE due <= %d $server AND attempts < 5 ORDER BY $order LIMIT 1",time()));
+            if (!$j) break;
             if ($j->phase==='warm' && !$wpdb->get_var($wpdb->prepare(
                 "SELECT 1 FROM $table WHERE id=%s AND generation=%s AND phase='warm'",$j->id,$j->generation))) continue;
             if (($worker || refresh_active() || $j->phase==='warm') && microtime(true)>=$deadline) break;
