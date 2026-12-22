@@ -172,6 +172,9 @@ function submit() {
         $result = execute($site,$op,$data);
     } catch (\Throwable $e) {
         $result = $op==='connect' ? '接続を確認できません。ドメイン、Nginx UI の URL、トークン、待機処理、自動更新の状態を確認してください。' : '入力、接続、権限、最新状態を確認してください。反映結果が不明な場合は状態確認を行ってください。';
+        if ($op==='connect' && isset($data['verify_pages'])) {
+            $result='公開ページの更新を確認できません。HTTPS の公開サイトで「URL ごとに更新する」を反映し、ログイン不要でキャッシュできるページを指定してください。';
+        }
     }
     set_transient('wpctl_result_'.get_current_user_id(),[$site,$op,is_string($result) ? $result : pretty($result)],120);
     $tab=['connect'=>'link','draft'=>'rules','save'=>'rules','permissions'=>'access','test'=>'home','purge'=>'home','retry'=>'home','batch'=>'home'][$op] ?? 'server';

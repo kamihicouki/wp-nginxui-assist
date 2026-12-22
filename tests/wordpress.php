@@ -100,3 +100,7 @@ $remove=wp_insert_post(['post_title'=>'Delete check','post_type'=>'post','post_s
 $removedPath=WPCTL\path_of(get_permalink($remove));
 wp_delete_post($remove,true);
 check_ctl($wpdb->get_var($wpdb->prepare("SELECT phase FROM {$wpdb->prefix}wpctl_jobs WHERE path=%s",$removedPath))==='purge','deleted posts never warm');
+WPCTL\enqueue(['/priority/'=>['priority'=>900,'action'=>'now']],1);
+WPCTL\enqueue(['/priority/'=>['priority'=>5,'action'=>'purge']]);
+$queued=$wpdb->get_row("SELECT * FROM {$wpdb->prefix}wpctl_jobs WHERE path='/priority/'");
+check_ctl((int)$queued->priority===900 && $queued->phase==='purge' && !$queued->owner,'priority retained without permissions or stale warm');

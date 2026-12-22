@@ -59,7 +59,7 @@ add_action('wp_ajax_wpctl_browser',function(){
         if (!permitted('local','connect') || !permitted('local','status')) wp_send_json_error(null,403);
         $path=wp_unslash($_POST['path']??'');
         $c=saved_connection();
-        if (!can_warm($path,config()) || strpos(snapshot($c)['text'],'# wpctl cookies begin')===false) wp_send_json_error('設定とパスを確認してください');
+        if (!can_warm($path,config()) || strpos(snapshot($c)['text'],'location = /__wpctl_auth {')===false) wp_send_json_error('設定とパスを確認してください');
         if ($op==='verify') {
             if (basic_anonymous($path)!==401) wp_send_json_error('未認証で401になりません');
             rotate_page($path);

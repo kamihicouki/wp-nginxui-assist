@@ -32,10 +32,14 @@ function enqueue($paths, $owner = 0) {
     $ok=true;
     foreach ($paths as $path=>$job) {
         ensure(valid_path($path));
-        $saved = $wpdb->replace($wpdb->prefix.'wpctl_jobs',[
-            'id'=>hash('sha256',$path),'generation'=>wp_generate_uuid4(),'path'=>$path,
-            'phase'=>$job['action'],'priority'=>$job['priority'],'due'=>time(),'owner'=>$owner,
-        ]);
+        // 旧世代の権限や再生成指示は引き継がず、待機中の優先度だけを維持する。
+        $saved=$wpdb->query($wpdb->prepare(
+            "INSERT INTO {$wpdb->prefix}wpctl_jobs (id,generation,path,phase,priority,due,owner)
+             VALUES (%s,%s,%s,%s,%d,%d,%d)
+             ON DUPLICATE KEY UPDATE generation=VALUES(generation),phase=VALUES(phase),
+             priority=GREATEST(priority,VALUES(priority)),due=VALUES(due),owner=VALUES(owner),attempts=0",
+            hash('sha256',$path),wp_generate_uuid4(),$path,$job['action'],$job['priority'],time(),$owner
+        ));
         if (!$saved) { $ok=false; update_option('wpctl_queue_error',time(),false); }
     }
     if ($paths) {
@@ -74,6 +78,11 @@ function register_events() {
 
 function warm($path) {
     ensure(valid_path($path));
+    if (!empty(saved_connection()['public_pages'])) {
+        $first=cache_request($path);
+        ensure(in_array($first,['HIT','MISS','EXPIRED'],true) && ($first==='HIT' || cache_request($path)==='HIT'));
+        return;
+    }
     $home = wp_parse_url(home_url());
     $url = $home['scheme'].'://'.$home['host'].(isset($home['port']) ? ':'.$home['port'] : '').$path;
     $response = wp_safe_remote_get($url,['redirection'=>0,'timeout'=>10,'limit_response_size'=>4194304,'cookies'=>[]]);

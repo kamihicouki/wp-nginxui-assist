@@ -2,14 +2,29 @@
 define('ABSPATH',__DIR__);
 function add_action() {}
 foreach (['rules','generation','static','direct'] as $f) require dirname(__DIR__).'/includes/'.$f.'.php';
-$d=['mode'=>'detail','cache'=>'on','assets'=>'on','zone'=>'demo','minutes'=>10,'exclude'=>'/checkout'];
+$d=['mode'=>'detail','cache'=>'on','assets'=>'on','pages'=>'on','zone'=>'demo','minutes'=>10,'exclude'=>"/checkout\n/wp-content/themes/club"];
 foreach (['',"    proxy_set_header Host \$host;\n"] as $headers) {
     $base=$headers."    location / {\n        proxy_pass http://127.0.0.1:8443;\n    }\n";
     $config=WPCTL\candidate($base,$d);
     if (WPCTL\candidate($config,['cache'=>'keep']+$d)!==$config) throw new Exception('repeat');
-    foreach ([['cache'=>'off'],['assets'=>'off']] as $off) {
+    foreach ([['cache'=>'off'],['assets'=>'off','pages'=>'off']] as $off) {
         $plain=WPCTL\candidate($config,$off+$d);
         if (preg_match('/__wpctl_asset|wpctl_cookie|auth_request|wpctl_request/',$plain)) throw new Exception('off');
     }
 }
 echo $config;
+
+$rich=['minutes'=>37,'cookie'=>'club','exclude'=>"/special\n/members",'gzip'=>'on','from'=>'/old','to'=>'/new']+$d;
+$updated=WPCTL\candidate($base,$rich);
+$fields=WPCTL\managed_fields($updated);
+if ($fields!==['minutes'=>37,'zone'=>'demo','cookie'=>'club','gzip'=>'on','from'=>'/old','to'=>'/new','exclude'=>['/special','/members']]) throw new Exception('form values');
+function get_option($name,$fallback) {return $fallback;}
+if (WPCTL\candidate($updated,['mode'=>'simple','cache'=>'keep'])!==$updated) throw new Exception('simple loses settings');
+$edit=['exclude'=>'/special']+$rich;
+if (WPCTL\candidate($updated,$edit)!==$updated) throw new Exception('unexpected removal');
+$replaced=WPCTL\candidate($updated,['replace_excludes'=>'1']+$edit);
+if (WPCTL\managed_fields($replaced)['exclude']!==['/special']) throw new Exception('explicit removal');
+
+$pagesOnly=WPCTL\candidate($updated,['assets'=>'off']+$rich);
+if (strpos($pagesOnly,'wpctl_cookie')!==false || strpos($pagesOnly,'# wpctl public pages')===false) throw new Exception('pages-only cookie');
+if (WPCTL\candidate($pagesOnly,['assets'=>'off']+$rich)!==$pagesOnly) throw new Exception('pages-only repeat');

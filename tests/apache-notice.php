@@ -57,3 +57,6 @@ try {WPCTL\repair_missing($file,$policy);throw new Exception('overwrite');}
 catch (InvalidArgumentException $e) {}
 unlink($file);
 echo "PASS recovery\n";
+if (!WPCTL\ticket_path('/%e8%b2%b7%e5%8f%96/')) throw new Exception('Japanese slug');
+foreach (['/%2F','/%25','/%0a','/%ff','/%zz','/x//y','/x.php'] as $invalid)
+    if (WPCTL\ticket_path($invalid)) throw new Exception('unsafe ticket');
