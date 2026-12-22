@@ -66,7 +66,10 @@ function crawl_status() {
     $table=crawl_table();
     $rows=$wpdb->get_results($wpdb->prepare("SELECT result,COUNT(*) AS n FROM $table WHERE run=%s GROUP BY result",$s['run']));
     $counts=[];
-    foreach ($rows as $r) $counts[$r->result]=(int)$r->n;
+    foreach ($rows as $r) {
+        $key=strpos($r->result,'refresh')===0?'waiting':$r->result;
+        $counts[$key]=($counts[$key]??0)+(int)$r->n;
+    }
     return $s+['counts'=>$counts,'total'=>array_sum($counts),
         'scan'=>get_option('wpctl_scan_'.$s['run'],[])];
 }
@@ -226,8 +229,11 @@ function crawl_visit($path,$mode) {
         if ($status==='HIT') continue;
         if ($status==='BYPASS') return 'excluded';
         ensure(in_array($status,['MISS','EXPIRED','STALE','UPDATING'],true));
+        // 古い応答は Nginx が裏で更新する。同じ URL を直ちに再取得しない。
+        if ($status==='STALE' || $status==='UPDATING') return 'refresh';
         $next=crawl_get($path,$encoding);
         if ($next==='BYPASS' || ($status==='MISS' && $next==='MISS')) return 'excluded';
+        if ($next==='STALE' || $next==='UPDATING') return 'refresh';
         ensure($next==='HIT');
         $result='generated';
     }
@@ -255,17 +261,19 @@ function crawl_tick($deadline) {
             $scan=crawl_scan($s,$scan);
             update_option($key,$scan,false);
         }
+        $deferred=0;
+        $pending="result IN ('waiting','refresh1','refresh2','refresh3','refresh4','refresh5','refresh6')";
         for ($i=0;$i<10 && microtime(true)<$deadline;$i++) {
             if ($i>0 && $deadline-microtime(true)<min(30,warm_timeout(config()))) break;
             wp_cache_delete('wpctl_crawl','options');
             if (get_option('wpctl_crawl')!==$s) return;
             if ($wpdb->get_var("SELECT 1 FROM {$wpdb->prefix}wpctl_jobs WHERE attempts<5 AND due<=UNIX_TIMESTAMP() LIMIT 1")) break;
-            $row=$wpdb->get_row($wpdb->prepare("SELECT * FROM $table WHERE run=%s AND result='waiting'
+            $row=$wpdb->get_row($wpdb->prepare("SELECT * FROM $table WHERE run=%s AND $pending
                 AND due<=%d ORDER BY priority DESC,due,digest LIMIT 1",$run,time()));
             ensure(!$wpdb->last_error);
             if (!$row) {
                 if (empty($scan['complete'])) break;
-                $due=$wpdb->get_var($wpdb->prepare("SELECT MIN(due) FROM $table WHERE run=%s AND result='waiting'",$run));
+                $due=$wpdb->get_var($wpdb->prepare("SELECT MIN(due) FROM $table WHERE run=%s AND $pending",$run));
                 ensure(!$wpdb->last_error);
                 if ($due) { schedule((int)$due); return; }
                 $scan['finished']=time();
@@ -273,7 +281,18 @@ function crawl_tick($deadline) {
                 return;
             }
             try {
-                $change=['result'=>crawl_visit($row->path,$s['mode'])];
+                $result=crawl_visit($row->path,$s['mode']);
+                $round=$row->result==='waiting'?0:(int)substr($row->result,7);
+                if ($result==='refresh') {
+                    // 更新待ちは通信障害と別に管理。無限巡回を防ぎ、次のURLへ譲る。
+                    $delays=[8,16,32,60,120,240];
+                    $change=isset($delays[$round])
+                        ? ['result'=>'refresh'.($round+1),'due'=>time()+$delays[$round]]
+                        : ['result'=>'failed'];
+                    $deferred++;
+                } else {
+                    $change=['result'=>$round && $result==='hit'?'generated':$result];
+                }
                 if (!empty($scan['errors'])) {
                     unset($scan['errors'],$scan['after']);
                     update_option($key,$scan,false);
@@ -283,13 +302,13 @@ function crawl_tick($deadline) {
                 $due=time()+30*(2**($n-1));
                 $scan['errors']=($scan['errors']??0)+1;
                 if ($scan['errors']>=3) $scan['after']=$due;
-                $change=['attempts'=>$n,'due'=>$due,'result'=>$n>=4?'failed':'waiting'];
+                $change=['attempts'=>$n,'due'=>$due,'result'=>$n>=4?'failed':$row->result];
                 update_option($key,$scan,false);
             }
             ensure(false!==$wpdb->update($table,$change,['run'=>$run,'digest'=>$row->digest]));
-            if (($scan['after']??0)>time()) break;
+            if ($deferred>=3 || ($scan['after']??0)>time()) break;
         }
-        schedule(max(time()+2,$scan['after']??0));
+        schedule(max(time()+($deferred?8:2),$scan['after']??0));
     } catch (\Throwable $e) {
         $scan['error']='権限・接続・事前生成の設定またはDBを確認して再開してください。';
         update_option($key,$scan,false);

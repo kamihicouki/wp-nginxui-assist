@@ -70,6 +70,34 @@ WPCTL\tick();
 $progress=WPCTL\crawl_status();
 expect_crawl($progress['counts']['waiting']===1 && $progress['counts']['hit']===1 && wp_next_scheduled('wpctl_tick'),'CLI continues after a single timeout');
 WPCTL\crawl_control(['request_id'=>wp_generate_uuid4(),'command'=>'cancel','run'=>$retry['run']]);
+$sequence=['STALE','UPDATING','HIT','HIT'];
+$probe=function($old,$args,$url) use (&$sequence) {
+    return ['response'=>['code'=>200],'headers'=>['X-WPCTL-Cache'=>array_shift($sequence)],'body'=>''];
+};
+add_filter('pre_http_request',$probe,99,3);
+$test=WPCTL\crawl_control(['command'=>'start','request_id'=>wp_generate_uuid4(),'scope'=>'paths','paths'=>['/']]);
+$table=WPCTL\crawl_table();
+foreach ([1,2] as $round) {
+    WPCTL\crawl_tick(microtime(true)+40);
+    $row=$wpdb->get_row($wpdb->prepare("SELECT * FROM $table WHERE run=%s",$test['run']));
+    $status=WPCTL\crawl_status();
+    expect_crawl($row->result==='refresh'.$round && !$row->attempts && $row->due>time() && empty($status['scan']['errors'])
+        && $status['counts']['waiting']===1 && count($sequence)===4-$round,'defer without immediate retry '.$round);
+    $wpdb->update($table,['due'=>time()],['run'=>$test['run']]);
+}
+WPCTL\crawl_tick(microtime(true)+40);
+expect_crawl(!$sequence && WPCTL\crawl_status()['counts']['generated']===1,'confirm both variants');
+$sequence=['MISS','UPDATING'];
+expect_crawl(WPCTL\crawl_visit('/','missing')==='refresh','refresh after miss');
+$sequence=array_fill(0,8,'STALE');
+$test=WPCTL\crawl_control(['command'=>'start','request_id'=>wp_generate_uuid4(),'scope'=>'paths','paths'=>['/a/','/b/','/c/','/d/']]);
+WPCTL\crawl_tick(microtime(true)+40);
+expect_crawl(count($sequence)===5 && WPCTL\crawl_status()['counts']['waiting']===4,'limit origin load');
+$wpdb->update($table,['due'=>time(),'result'=>'refresh6'],['run'=>$test['run']]);
+WPCTL\crawl_tick(microtime(true)+40);
+expect_crawl(WPCTL\crawl_status()['counts']['failed']===3,'bound persistent staleness');
+WPCTL\crawl_control(['request_id'=>wp_generate_uuid4(),'command'=>'cancel','run'=>$test['run']]);
+remove_filter('pre_http_request',$probe,99);
 delete_option("wpctl_refresh_domain");
 wp_delete_post($public,true);
 wp_delete_post($hidden,true);
