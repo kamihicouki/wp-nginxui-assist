@@ -134,7 +134,7 @@ function execute($site,$op,$data) {
             update_option('wpctl_config',$draft['config'],false);
             ensure(config() === $draft['config']);
             delete_transient($draft_key);
-            return count(config()['rules']).' 件のルールを保存しました。'.(config()['enabled']?'次の投稿更新から適用します。':'自動更新は停止中です。').' Nginx の設定は変更していません。';
+            return count(config()['rules']).' 件のルールを保存しました。事前生成のタイムアウトは '.warm_timeout(config()).' 秒です。'.(config()['enabled']?'次の投稿更新から適用します。':'自動更新は停止中です。').' Nginx の設定は変更していません。';
         case 'test':
             ensure(current_user_can('read_post',(int)$data['post_id']));
             return plan((int)$data['post_id'],$data['event'],config());
@@ -186,6 +186,11 @@ function from_editor($data) {
     $c=config();
     $c['enabled']=isset($data['enabled']);
     $c['warm']=isset($data['warm']);
+    if (array_key_exists('warm_timeout',$data)) {
+        ensure(is_string($data['warm_timeout']) && preg_match('/^[0-9]{1,2}$/D',$data['warm_timeout']));
+        $c['warm_timeout']=(int)$data['warm_timeout'];
+        warm_timeout($c);
+    }
     if (isset($data['exclude'])) {
         $paths = preg_split('/\s+/',trim($data['exclude']),-1,PREG_SPLIT_NO_EMPTY);
         $c['policy']['exclude'] = array_values(array_unique($paths));

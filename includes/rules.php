@@ -2,12 +2,21 @@
 namespace WPCTL;
 defined('ABSPATH') || exit;
 
+const DEFAULT_WARM_TIMEOUT = 25;
+
+function warm_timeout($settings) {
+    $seconds = array_key_exists('warm_timeout',$settings) ? $settings['warm_timeout'] : DEFAULT_WARM_TIMEOUT;
+    ensure(is_int($seconds) && $seconds >= 5 && $seconds <= 60);
+    return $seconds;
+}
+
 function defaults() {
     return [
         'version' => 1,
         'policy' => ['mode'=>'proxy', 'minutes'=>10, 'exclude'=>['/contact','/inquiry','/application']],
         'enabled' => false,
         'warm' => true,
+        'warm_timeout' => DEFAULT_WARM_TIMEOUT,
         'rules' => [
             ['event'=>'post', 'type'=>'post', 'targets'=>['self','home','tax:category'], 'priority'=>50, 'action'=>'now'],
             ['event'=>'post', 'type'=>'page', 'targets'=>['self'], 'priority'=>40, 'action'=>'later'],
@@ -49,7 +58,7 @@ function parse_config($input) {
             'priority'=>$r['priority'],'action'=>$r['action']];
     }
     return ['version'=>1,'policy'=>['mode'=>$p['mode'],'minutes'=>$p['minutes'],'exclude'=>array_values($p['exclude'])],
-        'enabled'=>$input['enabled'],'warm'=>$input['warm'],'rules'=>$rules];
+        'enabled'=>$input['enabled'],'warm'=>$input['warm'],'warm_timeout'=>warm_timeout($input),'rules'=>$rules];
 }
 
 function config() {

@@ -60,9 +60,13 @@ assert_link($body===$original && $count===4,'automatic recovery on 502');
 assert_link($good===get_option('wpctl_backup') && !get_option('wpctl_pending_backup'),'preserve last backup');
 blocked_link(function()use($body){WPCTL\candidate("proxy_no_cache 1;\n".$body,['mode'=>'simple','cache'=>'keep']);},'inherited policy');
 $body=WPCTL\candidate($original,['mode'=>'detail','cache'=>'on','pages'=>'on','zone'=>'demo','minutes'=>10,'exclude'=>'/trial-private']);
+$settings=WPCTL\config();
+$settings['warm_timeout']=33;
+update_option('wpctl_config',$settings,false);
 $answers=['HIT','HIT','MISS','HIT','MISS','HIT'];
 $publicMock=function($previous,$args,$url) use (&$answers) {
     if ($url!=='https://example.test/trial/') return $previous;
+    assert_link((int)$args['timeout']===33,'public timeout');
     return ['response'=>['code'=>200],'headers'=>['X-WPCTL-Cache'=>array_shift($answers)],'body'=>''];
 };
 add_filter('pre_http_request',$publicMock,100,3);
@@ -83,6 +87,7 @@ update_option('wpctl_direct',WPCTL\seal(['generation'=>true,'background'=>true,'
 $seen=[];$reject=false;
 add_filter('pre_http_request',function($prev,$args,$url)use(&$seen,&$reject){
     if ($url!=='https://example.test/warm/') return $prev;
+    assert_link((int)$args['timeout']===33,'background timeout');
     $ticket=$args['headers']['X-WPCTL-Warm'];
     $file=WPCTL\ticket_dir().'/'.sha1($ticket.'GET /warm/ HTTP/1.1').'-'.wp_date('YmdHi');
     assert_link(is_file($file) && empty($args['cookies']) && !isset($args['headers']['Authorization']) && $args['redirection']===0,'scoped anonymous request');

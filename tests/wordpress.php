@@ -14,6 +14,18 @@ $user->add_cap('wpctl_local_purge');
 $user->add_cap('wpctl_local_rules');
 check_ctl(WPCTL\permitted('local','purge') && !WPCTL\permitted('other','purge') && !WPCTL\permitted('local','apply'),'permissions');
 $c=WPCTL\defaults();
+$legacy=$c;
+unset($legacy['warm_timeout']);
+check_ctl(WPCTL\parse_config($legacy)['warm_timeout']===25,'legacy timeout');
+foreach ([5,25,60] as $seconds) {
+    $form=WPCTL\from_editor(['rule'=>[],'warm_timeout'=>(string)$seconds]);
+    check_ctl(WPCTL\parse_config($form)['warm_timeout']===$seconds,'timeout editor '.$seconds);
+}
+foreach ([4,61,'25',25.5,null,true,[]] as $invalid) {
+    try { WPCTL\parse_config($legacy+['warm_timeout'=>$invalid]); throw new RuntimeException('invalid timeout'); }
+    catch (InvalidArgumentException $e) {}
+}
+$c['warm_timeout']=32;
 $c['enabled']=true;
 $c['rules'][]=['type'=>'post','event'=>'post','targets'=>['home','/checkout/'],'priority'=>99,'action'=>'later'];
 check_ctl(WPCTL\parse_config($c+['secret'=>'discard'])==$c,'roundtrip');
