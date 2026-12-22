@@ -5,7 +5,7 @@ defined('ABSPATH') || exit;
 function inspect_post($id,$event='post') {
     $cfg=config();
     $rules=explicit_plan($id,$event,$cfg);
-    $plan=plan($id,$event,$cfg);
+    $plan=prioritize_edit($id,plan($id,$event,$cfg));
     foreach ($plan as $url=>&$v) $v['reason']=isset($rules[$url])?'指定ルール':($url===path_of(get_permalink($id))?'編集対象':'関連ページ');
     return ['enabled'=>$cfg['enabled'],'ready'=>cache_ready(),'event'=>$event,'automatic'=>$cfg['automatic']??true,
         'warning'=>$plan?'':'更新対象なし。公開状態・除外・ルールを確認してください。','targets'=>$plan];

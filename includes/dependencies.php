@@ -70,6 +70,39 @@ function store_dependencies($path,$revision,$keys) {
     } finally { $wpdb->get_var($wpdb->prepare('SELECT RELEASE_LOCK(%s)',$lock)); }
 }
 
+// 親やタームが必須の一覧だけを絞る。否定や OR の条件は広い側に倒す。
+function list_sources($query,$type,$prefix) {
+    $key=$prefix.':'.$type;
+    $parent=$query->get('post_parent');
+    if (is_numeric($parent) && (int)$parent>=0) return [$key.':parent:'.(int)$parent];
+    $tax=(array)$query->get('tax_query');
+    if (strtoupper($tax['relation']??'AND')==='AND') {
+        foreach ($tax as $clause) {
+            if (!is_array($clause) || empty($clause['terms']) || ($clause['field']??'term_id')!=='term_id'
+                || !in_array(strtoupper($clause['operator']??'IN'),['IN','AND'],true)) continue;
+            $ids=array_filter(array_map('absint',(array)$clause['terms']));
+            if ($ids) return array_map(static function($id)use($key){return $key.':term:'.$id;},$ids);
+        }
+    }
+    return [$key];
+}
+
+function list_changes($post,$prefix) {
+    $keys=[];
+    foreach ([$post->post_type,'any'] as $type) {
+        $base=$prefix.':'.$type;
+        $keys[]=$base;
+        $keys[]=$base.':parent:'.(int)$post->post_parent;
+        foreach (get_object_taxonomies($post) as $taxonomy) {
+            $terms=get_the_terms($post,$taxonomy);
+            if (!is_array($terms)) continue;
+            foreach ($terms as $term) foreach (array_merge([$term->term_id],get_ancestors($term->term_id,$taxonomy,'taxonomy')) as $tid)
+                $keys[]=$base.':term:'.$tid;
+        }
+    }
+    return $keys;
+}
+
 function trace_page() {
     global $wpctl_trace;
     $cfg=config();
@@ -97,13 +130,19 @@ function trace_page() {
     add_filter('wp_get_attachment_url',function($url,$id){remember('post:'.$id);return $url;},10,2);
     add_filter('the_title',function($title,$id=0){if ($id) remember('title:'.$id);return $title;},10,2);
     add_action('pre_get_posts',function($query){
-        if ($query->is_singular() || $query->get('post__in')) return;
+        if ($query->is_singular()) return;
+        if ($query->get('post__in')) {
+            foreach ((array)$query->get('post__in') as $id) remember('post:'.(int)$id);
+            return;
+        }
         foreach ((array)($query->get('post_type')?:'post') as $type) {
             $meta=$query->get('meta_key');
             if ($meta) remember('query:'.$type.':'.$meta);
             foreach ((array)$query->get('meta_query') as $part)
                 if (is_array($part) && isset($part['key']) && is_string($part['key'])) remember('query:'.$type.':'.$part['key']);
-            if (strpos(wp_json_encode($query->get('orderby')),'modified')!==false) remember('modified-list:'.$type);
+            if (strpos(wp_json_encode($query->get('orderby')),'modified')!==false) {
+                foreach (list_sources($query,$type,'modified-list') as $source) remember($source);
+            }
         }
     });
     add_filter('the_posts',function($posts,$query){
@@ -115,8 +154,11 @@ function trace_page() {
                 remember('term:'.$value);$bounded=true;
             }
         }
-        if (!$bounded && !$query->get('post__in') && !$query->is_singular())
-            foreach ((array)($query->get('post_type')?:'post') as $type) remember('list:'.$type);
+        if (!$bounded && !$query->get('post__in') && !$query->is_singular()) {
+            foreach ((array)($query->get('post_type')?:'post') as $type) {
+                foreach (list_sources($query,$type,'list') as $source) remember($source);
+            }
+        }
         if ($query->get('orderby')==='modified') foreach ($posts as $p)
             if ($p instanceof \WP_Post) remember('modified:'.$p->ID);
         return $posts;
@@ -138,21 +180,29 @@ function related_paths($keys) {
     return $wpdb->get_col("SELECT DISTINCT path FROM {$wpdb->prefix}wpctl_links WHERE source IN ($ids)")?:[];
 }
 function assist_paths($paths,$cfg,$keys,$urls=[]) {
+    $blocked=refresh_active()?get_option('wpctl_blocked_paths',[]):[];
     foreach (array_merge($urls,related_paths($keys)) as $url) {
         $path=path_of($url);
-        if (!$path || isset($paths[$path]) || !ticket_path($path) || !can_warm($path,array_merge($cfg,['warm'=>true]))) continue;
+        if (!$path || in_array(rawurldecode($path),$blocked,true) || isset($paths[$path]) || !ticket_path($path) || !can_warm($path,array_merge($cfg,['warm'=>true]))) continue;
         $paths[$path]=['priority'=>50,'action'=>$cfg['warm']?'now':'purge'];
     }
     return $paths;
 }
 
-function plan($id,$event,$cfg) {
+// 本文更新の事前試算と、一覧への出入りを伴う操作を区別する。
+function plan($id,$event,$cfg,$membership=false) {
     $paths=explicit_plan($id,$event,$cfg);
     if (!($cfg['automatic']??true)) return $paths;
     $post=get_post($id);
     if (!$post || $post->post_status!=='publish' || !is_post_type_viewable($post->post_type) || $post->post_password!=='') return $paths;
-    global $wpctl_meta,$wpctl_structural;
-    $keys=['modified:'.$id,'modified-list:'.$post->post_type,'modified-list:any'];
+    global $wpctl_meta,$wpctl_structural,$wpctl_changes;
+    $changes=$wpctl_changes[$id]??[];
+    $page=$post->post_type==='page' && $event==='post';
+    $membership=$membership || !empty($changes['membership']);
+    $metaOnly=!empty($wpctl_meta[$id]) && empty($wpctl_structural[$id]);
+    $keys=[];
+    if (!$metaOnly || !empty($changes['modified']) || $membership)
+        $keys=array_merge(['modified:'.$id],list_changes($post,'modified-list'));
     $urls=[get_permalink($post)];
     foreach (array_keys($wpctl_meta[$id]??[]) as $field) {
         $keys[]='meta:'.$id.':'.$field;
@@ -163,8 +213,23 @@ function plan($id,$event,$cfg) {
             $keys[]='meta:'.$id.':'.$field;
         }
     }
-    if (empty($wpctl_meta[$id]) || !empty($wpctl_structural[$id])) {
-        $keys=array_merge($keys,['post:'.$id,'title:'.$id,'list:'.$post->post_type,'list:any']);
+    if (!$metaOnly || $membership) {
+        $keys[]='post:'.$id;
+        if (!$page || $membership || isset($changes['post_title'])) $keys[]='title:'.$id;
+    }
+    if ($membership || (!$page && !$metaOnly)) {
+        foreach ($changes['removed_terms']??[] as $tid=>$taxonomy) {
+            foreach (array_merge([$tid],get_ancestors($tid,$taxonomy,'taxonomy')) as $old) {
+                $keys[]='term:'.$old;
+                foreach ([$post->post_type,'any'] as $type) {
+                    $keys[]='modified-list:'.$type.':term:'.$old;
+                    $keys[]='list:'.$type.':term:'.$old;
+                }
+                $url=get_term_link((int)$old,$taxonomy);
+                if (is_string($url)) $urls[]=$url;
+            }
+        }
+        $keys=array_merge($keys,list_changes($post,'list'));
         if ($post->post_type==='post') $urls[]=home_url('/');
         if ($archive=get_post_type_archive_link($post->post_type)) $urls[]=$archive;
         if ($post->post_parent && $post->post_type==='page' && get_post_status($post->post_parent)==='publish' && !get_post_field('post_password',$post->post_parent)) {
@@ -182,20 +247,44 @@ function plan($id,$event,$cfg) {
     }
     return assist_paths($paths,$cfg,apply_filters('wpctl_dependency_keys',$keys,$post,$event),$urls);
 }
+
+function prioritize_edit($id,$paths) {
+    $self=path_of(get_permalink($id));
+    if ($self && isset($paths[$self]) && $paths[$self]['action']==='now') {
+        // 設定可能な最大値999より上。バッチや明示した遅延・除外は変更しない。
+        $paths[$self]['priority']=1000;
+        $paths=[$self=>$paths[$self]]+$paths;
+    }
+    return $paths;
+}
+
+function enqueue_edit($id,$paths) {
+    return enqueue(prioritize_edit($id,$paths));
+}
+
 function skip_unchanged($id,$new,$before) {
-    global $wpctl_meta,$wpctl_structural;
+    global $wpctl_meta,$wpctl_structural,$wpctl_changes;
     $skip=current_filter()==='wp_after_insert_post' && isset($wpctl_structural[$id]) &&
         !$wpctl_structural[$id] && empty($wpctl_meta[$id]) && $new===$before;
-    unset($wpctl_meta[$id],$wpctl_structural[$id]);
+    unset($wpctl_meta[$id],$wpctl_structural[$id],$wpctl_changes[$id]);
     return $skip;
 }
+function changes_membership($old,$data) {
+    foreach (['post_status','post_name','post_parent','post_password','post_date','menu_order','post_author','post_type'] as $field)
+        if (isset($data[$field]) && (string)$old->$field!==(string)$data[$field]) return true;
+    return false;
+}
+
 function track_changes() {
     global $wpctl_meta,$wpctl_structural;
     add_action('post_updated',function($id,$new,$old){
-        global $wpctl_structural;
+        global $wpctl_structural,$wpctl_changes;
+        if (changes_membership($old,(array)$new)) $wpctl_changes[$id]['membership']=true;
+        if ($old->post_modified_gmt!==$new->post_modified_gmt) $wpctl_changes[$id]['modified']=true;
+        if ($old->post_title!==$new->post_title) $wpctl_changes[$id]['post_title']=true;
         if (!isset($wpctl_structural[$id])) $wpctl_structural[$id]=false;
         foreach (['post_status','post_name','post_title','post_content','post_excerpt','post_parent','post_password','post_date','menu_order','post_author'] as $field)
-            if ($old->$field!==$new->$field) $wpctl_structural[$id]=true;
+            if ((string)$old->$field!==(string)$new->$field) $wpctl_structural[$id]=true;
     },10,3);
     foreach (['added','updated','deleted'] as $op) {
         add_action($op.'_post_meta',function($mid,$id,$key) {
@@ -209,13 +298,20 @@ function track_changes() {
         },10,3);
     }
     add_action('set_object_terms',function($id,$terms,$tt,$taxonomy,$append,$old){
-        global $wpctl_structural;
-        if (array_diff($tt,$old) || (!$append && array_diff($old,$tt))) $wpctl_structural[$id]=true;
+        global $wpctl_structural,$wpctl_changes;
+        if (array_diff($tt,$old) || (!$append && array_diff($old,$tt))) {
+            $wpctl_structural[$id]=true;
+            $wpctl_changes[$id]['membership']=true;
+            if (!$append) foreach (array_diff($old,$tt) as $ttid) {
+                $term=get_term_by('term_taxonomy_id',$ttid,$taxonomy);
+                if ($term) $wpctl_changes[$id]['removed_terms'][$term->term_id]=$taxonomy;
+            }
+        }
     },10,6);
     add_action('shutdown',function(){
         global $wpctl_meta,$wpctl_structural;
         foreach (array_keys((array)$wpctl_meta+(array)$wpctl_structural) as $id)
-            if (!empty($wpctl_meta[$id]) || !empty($wpctl_structural[$id])) enqueue(plan($id,'post',config()));
+            if (!empty($wpctl_meta[$id]) || !empty($wpctl_structural[$id])) enqueue_edit($id,plan($id,'post',config()));
     },3);
     // Posts 2 Posts の関連付け変更時は削除前に両端を取得する。
     $connections=function($ids){
@@ -226,7 +322,7 @@ function track_changes() {
             $type=p2p_type($link->p2p_type);
             if (!$type || !isset($type->side['from'],$type->side['to']) || $type->side['from']->get_object_type()!=='post' || $type->side['to']->get_object_type()!=='post') continue;
             foreach ([(int)$link->p2p_from,(int)$link->p2p_to] as $postId) {
-                if ($postId>0) enqueue(plan($postId,'post',config()));
+                if ($postId>0) enqueue(plan($postId,'post',config(),true));
             }
         }
     };
