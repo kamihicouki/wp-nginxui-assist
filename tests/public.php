@@ -32,5 +32,5 @@ if (WPCTL\candidate($pagesOnly,['assets'=>'off']+$rich)!==$pagesOnly) throw new 
 
 $prefix='/cms';
 $nested=WPCTL\candidate($base,$d);
-foreach (['/cms/wp-content/plugins/wp-nginxui-ctl/includes/public-revision.php','(GET|HEAD)::/cms'] as $expected)
+foreach (['/cms/wp-content/plugins/wp-nginxui-assist/includes/public-revision.php','(GET|HEAD)::/cms'] as $expected)
     if (strpos($nested,$expected)===false) throw new Exception('nested install');

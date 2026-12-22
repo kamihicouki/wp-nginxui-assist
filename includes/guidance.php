@@ -39,6 +39,12 @@ function rule_review($old,$new) {
 function editor($site) {
     $c=config();
     form($site,'draft');
+    echo '<div class="wc-guide"><input type="hidden" name="mode_present" value="1"><label><input type="checkbox" name="automatic" '.checked(true,$c['automatic']??true,false).'> おまかせで関連ページも更新</label><p>管理画面や REST API の保存後に順次反映します。完了までは旧版が表示される場合があります。オフにすると下のルールだけを使います。</p></div>';
+    echo '<h3>アドバンスド</h3><p>ここで指定した処理はおまかせより優先します。</p>';
+    foreach (['post'=>'投稿','page'=>'固定ページ'] as $type=>$label) {
+        if (!in_array($type,array_column($c['rules'],'type'),true))
+            echo '<label><input type="checkbox" name="template_'.$type.'"> '.$label.'の保存時にそのページを優先して再生成</label>';
+    }
     echo '<input type="hidden" name="editor" value="1">';
     foreach (['enabled'=>['保存時に自動更新','投稿を保存したときに古いキャッシュを削除します。停止すると手動更新のみになります。'],
               'warm'=>['削除後にページを事前生成','最初の訪問者が待たずに済むよう、サーバーにページを取得させます。負荷を抑える場合は停止します。']] as $key=>$v) {

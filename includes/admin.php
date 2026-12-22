@@ -18,7 +18,7 @@ function menu() {
     foreach (sites() as $id=>$cfg) {
         foreach (array_merge(['connect','permissions','monitor','status','draft','preview','purge','purge_all','open'],array_keys(resources())) as $op) {
             if (permitted($id,$op)) {
-                add_menu_page('Nginx UI','Nginx UI','read','wpctl',__NAMESPACE__.'\\screen','dashicons-admin-network');
+                add_menu_page('WP Nginx UI Assist','Nginx UI Assist','read','wpctl',__NAMESPACE__.'\\screen','dashicons-admin-network');
                 return;
             }
         }
@@ -38,7 +38,8 @@ function button($label) {
 
 function screen() {
     global $wpdb;
-    echo '<div class="wrap wpctl"><h1>Nginx UI <span style="color:#526072">／ キャッシュ管理</span></h1>';
+    echo '<div class="wrap wpctl"><h1>WP Nginx UI Assist <span style="color:#526072">／ キャッシュ管理</span></h1>';
+    alert_panel();
     $msg = get_transient('wpctl_result_'.get_current_user_id());
     if ($msg) {
         delete_transient('wpctl_result_'.get_current_user_id());
@@ -116,7 +117,7 @@ function execute($site,$op,$data) {
         case 'export':
             nocache_headers();
             header('Content-Type: application/json');
-            header('Content-Disposition: attachment; filename="wp-nginxui-ctl.json"');
+            header('Content-Disposition: attachment; filename="wp-nginxui-assist.json"');
             echo pretty(config());
             exit;
         case 'draft':
@@ -137,7 +138,7 @@ function execute($site,$op,$data) {
             return count(config()['rules']).' 件のルールを保存しました。事前生成のタイムアウトは '.warm_timeout(config()).' 秒です。'.(config()['enabled']?'次の投稿更新から適用します。':'自動更新は停止中です。').' Nginx の設定は変更していません。';
         case 'test':
             ensure(current_user_can('read_post',(int)$data['post_id']));
-            return plan((int)$data['post_id'],$data['event'],config());
+            return inspect_post((int)$data['post_id'],$data['event']);
         case 'batch':
             ensure(permitted($site,'purge') && isset($data['confirm']) && config()['warm']);
             ensure(!wp_next_scheduled('wpctl_batch'));
@@ -184,6 +185,7 @@ function submit() {
 
 function from_editor($data) {
     $c=config();
+    if (isset($data['mode_present'])) $c['automatic']=isset($data['automatic']);
     $c['enabled']=isset($data['enabled']);
     $c['warm']=isset($data['warm']);
     if (array_key_exists('warm_timeout',$data)) {
@@ -204,6 +206,10 @@ function from_editor($data) {
         $r['priority']=(int)$r['priority'];
         $r['targets']=array_merge($r['selected'] ?? [],array_filter(array_map('trim',explode(',',$r['targets'])),'strlen'));
         $c['rules'][]=$r;
+    }
+    foreach (['post','page'] as $type) {
+        if (!empty($data['template_'.$type]) && !in_array($type,array_column($c['rules'],'type'),true))
+            $c['rules'][]=['type'=>$type,'event'=>'post','targets'=>['self'],'priority'=>80,'action'=>'now'];
     }
     return $c;
 }

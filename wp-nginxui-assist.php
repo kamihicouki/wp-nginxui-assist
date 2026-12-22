@@ -1,12 +1,12 @@
 <?php
 /**
- * Plugin Name: wp-nginxui-ctl
+ * Plugin Name: WP Nginx UI Assist
  * Description: Site-scoped Nginx UI controls and portable WordPress cache rules.
- * Version: 0.8.5
+ * Version: 0.8.6
  * Requires PHP: 7.4
  * Requires at least: 5.9
  * License: GPL-2.0-or-later
- * Update URI: https://github.com/kamihicouki/wp-nginxui-ctl
+ * Update URI: https://github.com/kamihicouki/wp-nginxui-assist
  */
 namespace WPCTL;
 defined('ABSPATH') || exit;
@@ -24,6 +24,9 @@ require_once __DIR__.'/includes/repair.php';
 require_once __DIR__.'/includes/static.php';
 require_once __DIR__.'/includes/direct.php';
 require_once __DIR__.'/includes/invalidation.php';
+require_once __DIR__.'/includes/dependencies.php';
+require_once __DIR__.'/includes/assist-api.php';
+require_once __DIR__.'/includes/alerts.php';
 function sites() {
     return ['local'=>saved_connection()];
 }

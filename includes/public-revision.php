@@ -15,7 +15,7 @@ if (strlen($uri)<=1500 && preg_match('#^/(?!/)[a-zA-Z0-9%_/~-]*$#D',$uri)) {
     http_response_code(204);
     exit;
 }
-$endpoint='/wp-content/plugins/wp-nginxui-ctl/includes/public-revision.php';
+$endpoint='/wp-content/plugins/wp-nginxui-assist/includes/public-revision.php';
 $script=$_SERVER['SCRIPT_NAME']??'';
 $prefix=substr($script,-strlen($endpoint))===$endpoint?substr($script,0,-strlen($endpoint)):'';
 if ($prefix!=='' && strpos($uri,$prefix.'/')===0) $uri=substr($uri,strlen($prefix));

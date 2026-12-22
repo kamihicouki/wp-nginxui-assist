@@ -29,9 +29,9 @@ add_action('admin_bar_menu',__NAMESPACE__.'\\toolbar',999);
 
 function workspace_assets($hook) {
     if ($hook!=='toplevel_page_wpctl') return;
-    $base=plugin_dir_url(dirname(__DIR__).'/wp-nginxui-ctl.php');
-    wp_enqueue_style('wpctl',$base.'assets/admin.css',[],'0.8.5');
-    wp_enqueue_script('wpctl',$base.'assets/admin.js',[],'0.8.5',true);
+    $base=plugin_dir_url(dirname(__DIR__).'/wp-nginxui-assist.php');
+    wp_enqueue_style('wpctl',$base.'assets/admin.css',[],'0.8.6');
+    wp_enqueue_script('wpctl',$base.'assets/admin.js',[],'0.8.6',true);
 }
 add_action('admin_enqueue_scripts',__NAMESPACE__.'\\workspace_assets');
 
@@ -55,7 +55,7 @@ function workspace_header($id,$ops) {
     panel($id,'home');
     echo '<div class="wc-stats">';
     if (permitted($id,'draft')) {
-        metric('自動更新',$ready && $c['enabled']?'有効':'停止中');
+        metric('自動更新',$ready && $c['enabled']?(($c['automatic']??true)?'おまかせ':'指定のみ'):'停止中');
         metric('更新ルール',count($c['rules']).' 件');
         metric('事前生成の除外',count($c['policy']['exclude']).' 件');
     }
@@ -66,8 +66,13 @@ function workspace_header($id,$ops) {
         metric('失敗',(int)$counts->failed.' 件');
     }
     echo '</div>';
-    if (!$ready) echo '<div class="wc-guide"><h3>キャッシュ更新を始めるには</h3><p>「接続設定」で Nginx UI を登録します。個別削除が使えない場合は期限切れまで古い内容が残ります。</p><a href="https://github.com/kamihicouki/wp-nginxui-ctl/blob/main/README.ja.md" target="_blank" rel="noopener noreferrer">接続手順を開く ↗</a></div>';
+    if (!$ready) echo '<div class="wc-guide"><h3>キャッシュ更新を始めるには</h3><p>「接続設定」で Nginx UI を登録します。個別削除が使えない場合は期限切れまで古い内容が残ります。</p><a href="https://github.com/kamihicouki/wp-nginxui-assist/blob/main/README.ja.md" target="_blank" rel="noopener noreferrer">接続手順を開く ↗</a></div>';
     if (permitted($id,'draft')) {
+        if (!($c['automatic']??true)) {
+            $missingTypes=array_diff(get_post_types(['public'=>true]),array_column($c['rules'],'type'),['attachment']);
+            if ($missingTypes) echo '<p>自動更新の対象外です。'.esc_html(implode('、',$missingTypes)).' の更新ルールを確認してください。</p>';
+        }
+        echo '<p>REST API と管理画面の保存を監視します。保存後の処理状況は更新履歴で確認できます。</p>';
         echo '<h3>投稿を保存すると、どこが更新されますか？</h3><p>投稿 ID を指定すると、対象ページと処理内容を確認できます。試算ではキャッシュを変更しません。</p>';
         form($id,'test');
         echo '<label>投稿 ID <input type="number" name="post_id" min="1" required></label> <label>操作 <select name="event">';

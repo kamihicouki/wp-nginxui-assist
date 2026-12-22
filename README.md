@@ -1,4 +1,4 @@
-# wp-nginxui-ctl
+# WP Nginx UI Assist
 
 [日本語の導入・移行・復旧手順](README.ja.md)
 

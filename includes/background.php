@@ -100,7 +100,7 @@ function background_notice() {
     if (!current_user_can('manage_options') || !background_active()) return;
     $issue=apache_rule_issue(ABSPATH.'.htaccess');
     if (!$issue) return;
-    echo '<div class="notice notice-warning"><p><strong>wp-nginxui-ctl</strong> '.
+    echo '<div class="notice notice-warning"><p><strong>WP Nginx UI Assist</strong> '.
         esc_html($issue).' バックグラウンド生成に失敗する可能性があります。Nginx UI の「接続設定」で認証設定を照合し、デプロイ元を修正してください。</p></div>';
 }
 add_action('admin_notices',__NAMESPACE__.'\\background_notice');
@@ -120,7 +120,7 @@ function ticket_request($path,$encoding) {
     $token=bin2hex(random_bytes(32));
     $files=[];
     try {
-        foreach ([$path,'/wp-content/plugins/wp-nginxui-ctl/includes/check-basic.php'] as $uri) {
+        foreach ([$path,'/wp-content/plugins/wp-nginxui-assist/includes/check-basic.php','/wp-content/plugins/wp-nginxui-ctl/includes/check-basic.php'] as $uri) {
             foreach (['1.0','1.1'] as $version) {
                 $name=sha1($token.'GET '.$uri.' HTTP/'.$version);
                 foreach ([time(),time()+15] as $ts) {
@@ -154,6 +154,7 @@ function background_warm($path) {
     foreach (['gzip, deflate, br, zstd','gzip, deflate, br'] as $encoding) {
         $first=ticket_request($path,$encoding);
         ensure(ticket_request($path,$encoding)==='HIT');
+        ensure(revision_of($path)===$revision);
         // 認証済みの閲覧者には生成が完了した世代と圧縮方式だけを公開する。
         $ready=$base.'.ready-'.hash('sha256',str_replace(' ','',$encoding));
         ensure(file_put_contents($ready,$revision,LOCK_EX)===strlen($revision));

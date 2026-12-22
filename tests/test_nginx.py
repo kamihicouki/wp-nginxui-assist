@@ -105,7 +105,7 @@ http {{
     server {{
         listen 127.0.0.1:{origin};
         if ($http_authorization != "Basic YTpi") {{return 401;}}
-        location = /wp-content/plugins/wp-nginxui-ctl/includes/check-basic.php {{
+        location = /wp-content/plugins/wp-nginxui-assist/includes/check-basic.php {{
             add_header X-WPCTL-Revision "test";
             return 204;
         }}
@@ -164,7 +164,7 @@ http {{
         with tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
             root = Path(tmp).resolve()
             (root / 'logs').mkdir()
-            plugin = root / 'wp-content/plugins/wp-nginxui-ctl/includes'
+            plugin = root / 'wp-content/plugins/wp-nginxui-assist/includes'
             plugin.mkdir(parents=True)
             for name in ('static.php', 'public-revision.php'):
                 shutil.copy(Path(__file__).resolve().parents[1] / 'includes' / name, plugin)
