@@ -27,7 +27,8 @@ function dep_key($key) { return hash('sha256',$key); }
 function remember($key) {
     global $wpctl_trace;
     if (!isset($wpctl_trace) || !is_string($key)) return;
-    if (count($wpctl_trace)>=1000) {
+    if (isset($wpctl_trace[$key])) return;
+    if (count($wpctl_trace)>=999) {
         $wpctl_trace['overflow']=true;
         return;
     }
@@ -44,15 +45,27 @@ function store_dependencies($path,$revision,$keys) {
     if (!$wpdb->get_var($wpdb->prepare('SELECT GET_LOCK(%s,0)',$lock))) return;
     try {
         if (revision_of($path)!==$revision) return;
-        $values=[];
-        foreach ($keys as $key=>$unused)
-            $values[]=$wpdb->prepare('(%s,%s,%s,%s,%d)',dep_key($key),$target,$path,$revision,$stamp);
-        foreach (array_chunk($values,200) as $rows)
+        // 同じ参照集合なら日ごとの更新まで書き込みを省く。
+        $sources=array_map(__NAMESPACE__.'\\dep_key',array_keys($keys));
+        sort($sources);
+        $digest=dep_key(implode('',$sources));
+        $current=$wpdb->get_row($wpdb->prepare(
+            "SELECT COUNT(*) AS n, MIN(seen) AS stamp, MAX(source=%s) AS same_set FROM $table WHERE target=%s AND revision=%s",
+            $digest,$target,$revision));
+        if ($current && $current->same_set && (int)$current->n===count($sources)+1 && $current->stamp>$stamp-DAY_IN_SECONDS) return;
+        $sources[]=$digest;
+        $tail=$wpdb->prepare(',%s,%s,%s,%d)',$target,$path,$revision,$stamp);
+        // source は SHA-256 の16進表現だけ。可変のパスと世代は一度だけエスケープする。
+        foreach (array_chunk($sources,200) as $chunk) {
+            $rows=array_map(static function($source)use($tail){return "('$source'".$tail;},$chunk);
             if (false===$wpdb->query("INSERT INTO $table (source,target,path,revision,seen) VALUES ".implode(',',$rows).
                 ' ON DUPLICATE KEY UPDATE revision=VALUES(revision),seen=VALUES(seen)')) return;
+        }
         if (isset($keys['overflow'])) update_option('wpctl_incomplete',time(),false);
-        elseif (revision_of($path)===$revision)
-            $wpdb->query($wpdb->prepare("DELETE FROM $table WHERE target=%s AND (revision<>%s OR seen<%d)",$target,$revision,$stamp));
+        if (revision_of($path)===$revision) {
+            $keep=implode("','",$sources);
+            $wpdb->query($wpdb->prepare("DELETE FROM $table WHERE target=%s AND source NOT IN ('$keep')",$target));
+        }
         if (mt_rand(1,100)===1) $wpdb->query("DELETE FROM $table WHERE seen<UNIX_TIMESTAMP()-2592000 LIMIT 500");
     } finally { $wpdb->get_var($wpdb->prepare('SELECT RELEASE_LOCK(%s)',$lock)); }
 }
