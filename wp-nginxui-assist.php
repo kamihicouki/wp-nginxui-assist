@@ -2,7 +2,7 @@
 /**
  * Plugin Name: WP Nginx UI Assist
  * Description: Site-scoped Nginx UI controls and portable WordPress cache rules.
- * Version: 0.8.9
+ * Version: 0.9.0
  * Requires PHP: 7.4
  * Requires at least: 5.9
  * License: GPL-2.0-or-later
