@@ -109,3 +109,19 @@ assert_link(WPCTL\cache_request('/trial/')==='MISS','prefer plugin cache status'
 unset($headers['X-WPCTL-Cache']);
 assert_link(WPCTL\cache_request('/trial/')==='HIT','legacy cache status');
 remove_filter('pre_http_request',$mock,99);
+
+$alias='server {
+    server_name example.test www.example.test;
+    location / {
+        if ($host = "www.example.test" ) {
+            return 301 https://example.test$request_uri;
+        }
+        proxy_pass https://backend/;
+        proxy_cache demo;
+    }
+}';
+assert_link(WPCTL\canonical_hosts($alias,'example.test'),'canonical redirect');
+assert_link(!WPCTL\canonical_hosts(str_replace('https://example.test','https://other.test',$alias),'example.test'),'reject cross-site redirect');
+assert_link(!WPCTL\canonical_hosts(str_replace('www.example.test','shop.example.test',$alias),'example.test'),'reject another host');
+$redirected=WPCTL\candidate($alias,['mode'=>'detail','cache'=>'keep','pages'=>'on','minutes'=>10,'exclude'=>'/private']);
+assert_link(strpos($redirected,'return 301')<strpos($redirected,'# wpctl begin'),'preserve redirect first');

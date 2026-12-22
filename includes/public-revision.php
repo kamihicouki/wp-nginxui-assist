@@ -15,6 +15,10 @@ if (strlen($uri)<=1500 && preg_match('#^/(?!/)[a-zA-Z0-9%_/~-]*$#D',$uri)) {
     http_response_code(204);
     exit;
 }
+$endpoint='/wp-content/plugins/wp-nginxui-ctl/includes/public-revision.php';
+$script=$_SERVER['SCRIPT_NAME']??'';
+$prefix=substr($script,-strlen($endpoint))===$endpoint?substr($script,0,-strlen($endpoint)):'';
+if ($prefix!=='' && strpos($uri,$prefix.'/')===0) $uri=substr($uri,strlen($prefix));
 $digest=strlen($uri)<=1500 && preg_match('~^'.\WPCTL\public_asset_pattern().'$~D',$uri) ? \WPCTL\asset_revision(dirname(__DIR__,4),$uri) : false;
 if (!$digest) {
     // 実ファイルが存在しないときは古いキャッシュも新規保存も使わない。
