@@ -7,7 +7,7 @@ const transport=new StdioClientTransport({command:process.execPath,args:['server
 await client.connect(transport);
 try {
  const names=(await client.listTools()).tools.map(t=>t.name);
- assert.equal(names.length,11);
+ assert.equal(names.length,14);
  assert(!names.some(n=>/apply|restore|token/.test(n)));
  const call=async(name,args={},fail=false)=>{
    const result=await client.callTool({name,arguments:args});

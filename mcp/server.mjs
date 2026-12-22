@@ -12,6 +12,7 @@ const server = new McpServer({name:'wp-nginxui-assist', version:'0.8.9'});
 function tool(name, description, inputSchema, method, path) {
   server.registerTool(name, {description, inputSchema, annotations:{readOnlyHint:method==='GET'}}, async (args) => {
     const {job,request_id,...body}=args;
+    if (name==='crawl_start') body.command='start';
     const url = new URL(path.replace('{id}',job || ''),base);
     if(method==='GET') url.search=new URLSearchParams(body);
     const headers={'Authorization':auth,Accept:'application/json','Content-Type':'application/json'};
@@ -40,4 +41,12 @@ tool('cache_rules','ルールと現在の版を取得',{},'GET','rules');
 tool('cache_update_rules','現在の版を指定して更新ルールを保存',{revision:z.string().length(64),config:z.record(z.string(),z.unknown())},'PUT','rules');
 tool('nginx_diagnose','対象サイトの設定を診断',{},'GET','nginx');
 tool('nginx_preview','保存時間の変更案のみを確認',{minutes:z.number().int().min(1).max(1440)},'POST','nginx/preview');
+tool('crawl_status','巡回の進捗と実行 ID',{},'GET','crawl');
+tool('crawl_start','全削除後の巡回。force は HIT も置換',{
+  request_id:z.uuidv4(),scope:z.enum(['all','popular','sitemap','paths']).default('all'),
+  mode:z.enum(['missing','force']).default('missing'),paths:z.array(target.path.unwrap()).max(500).optional()
+},'POST','crawl');
+tool('crawl_control','指定した巡回を一時停止・再開・中止',{
+  request_id:z.uuidv4(),run:z.uuidv4(),command:z.enum(['pause','resume','cancel'])
+},'POST','crawl');
 await server.connect(new StdioServerTransport());

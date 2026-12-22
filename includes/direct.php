@@ -20,6 +20,9 @@ function managed_fields($text) {
     return ['minutes'=>(int)($ttl[1]??10),'zone'=>$zone[1]??'','cookie'=>$cookie[1]??'',
         'gzip'=>$gzip[1]??'','from'=>$redirect[1]??'','to'=>$redirect[2]??'','exclude'=>$paths[1]];
 }
+function browser_mode($text) {
+    return preg_match('/^ *# wpctl browser (validate|fingerprint)$/m',$text,$match)?$match[1]:'strict';
+}
 function direct_panel($c) {
     panel('local','server');
     echo '<h3>'.esc_html(site_domain()).' のサイト設定</h3><p>対象 <code>'.esc_html($c['name']).'</code> ／ 反映時には Nginx 全体が再読み込みされます。</p>';
@@ -45,6 +48,11 @@ function direct_panel($c) {
         <p><input type="hidden" name="pages" value="off"><label><input type="checkbox" name="pages" value="on" '.checked(strpos($s['text'],'# wpctl public pages')!==false,true,false).'> 公開サイトのページを URL ごとに更新する</label></p>
         <p>外部 PURGE は不要です。下の「公開HTMLを裏で置換する」を有効にすると、通常のHTML取得時に転送先への世代確認が不要になります。反映後に「接続設定」で動作を検証してください。Basic 認証モードでは専用の世代管理を使います。</p>
         <p><input type="hidden" name="assets" value="off"><label><input type="checkbox" name="assets" value="on" '.checked(strpos($s['text'],'# wpctl static')!==false,true,false).'> ログイン中も公開画像・CSS・JavaScript・フォントをキャッシュする</label></p>
+        <p><label>公開ファイルのブラウザ保存 <select name="browser">
+        <option value="strict">即時反映（保存しない）</option>
+        <option value="validate" '.selected(browser_mode($s['text']),'validate',false).'>毎回再検証（推奨）</option>
+        <option value="fingerprint" '.selected(browser_mode($s['text']),'fingerprint',false).'>ハッシュ付きファイルだけ長期保存</option></select></label>
+        <br>再検証では配信元の ETag 等を使用します。長期保存は app.0123456789abcdef.js のように内容ごとに名前を変える場合のみ選択してください。Basic 認証時は保存しません。</p>
         <p>通常の公開サイトと Basic 認証の両方で使えます。固定の転送先とキャッシュ領域、Nginx の auth_request が必要です。テーマ、プラグイン、wp-includes、年月別の uploads が対象です。ファイルの変更は次の取得時に検出します。閲覧制限付きのファイルがある場合は有効にしないでください。</p>
         <p><input type="hidden" name="refresh" value="off"><label><input type="checkbox" name="refresh" value="on" '.checked(strpos($s['text'],'# wpctl refresh')!==false,true,false).'> 公開HTMLを裏で置換する</label></p>
         <p>公開ページ設定またはBasic認証のバックグラウンド生成が必要です。更新時は旧版を配信し、生成に成功した圧縮方式から切り替えます。削除のみのルールも新しい内容で置換します。非公開化やURL変更時はNginx UIで旧URLを除外し、再読み込みします。除外に失敗した場合は保存を止めます。</p>
@@ -112,9 +120,29 @@ V1;
         "\n".$mode.'_cache_valid 200 '.$ttl.'m;';
 }
 require_once __DIR__.'/refresh.php';
+// 明示された保存禁止を優先し、HTML の Cache-Control はそのまま返す。
+function browser_variable() {
+    return '$wpctl_cc_'.substr(hash('sha256',site_url()),0,16);
+}
+function browser_map() {
+    $map=<<<'NGINX'
+map "$wpctl_browser_policy:$wpctl_skip:$status:$upstream_http_cache_control" VARIABLE {
+    volatile;
+    default $upstream_http_cache_control;
+    ~^private[^:]*:0:(200|304):$ $wpctl_browser_policy;
+    ~*^private[^:]*:0:(200|304):[^:]*(no-store|no-cache|private|max-age=0) "private, no-store";
+    ~^private[^:]*:0:(200|304): $wpctl_browser_policy;
+    ~^private "private, no-store";
+}
+NGINX;
+    return str_replace('VARIABLE',browser_variable(),$map)."\n";
+}
 function candidate($text,$d) {
     if (($d['mode']??'')==='raw') return base_candidate($text,$d);
-    return refresh_candidate($text,$d);
+    $map=($d["browser"]??"strict")!=="strict" || browser_mode($text)!=="strict" ? browser_map() : "";
+    if ($map && strpos($text,$map)===0) $text=substr($text,strlen($map));
+    $out=refresh_candidate($text,$d);
+    return (browser_mode($out)==='strict'?'':$map).$out;
 }
 function base_candidate($text,$d) {
     ensure(substr_count($text,'# wpctl begin')===substr_count($text,'# wpctl end'));
@@ -161,7 +189,7 @@ CONF;
     $pattern='~^[ \t]*# wpctl begin\R.*?^[ \t]*# wpctl end\R~ms';
     ensure(substr_count($text,$begin)===substr_count($text,$end) && substr_count($text,$begin)<=1);
     if (preg_match($pattern,$text,$block)) {
-        ensure(!preg_match('/^\s*(?!#|set |if |gzip |auth_request(?:_set)? |add_header (?:X-WPCTL-Cache|Cache-Control) |proxy_set_header Cookie |(?:proxy|fastcgi)_(?:cache|no_cache))\S/m',$block[0]));
+        ensure(!preg_match('/^\s*(?!#|set |if |gzip |auth_request(?:_set)? |add_header (?:X-WPCTL-Cache|Cache-Control) |proxy_hide_header Cache-Control;$|proxy_set_header Cookie |(?:proxy|fastcgi)_(?:cache|no_cache))\S/m',$block[0]));
         ensure(!preg_match('/[{}].*(?:server_name|include|_pass)\b/',$block[0]));
     }
     $base=preg_replace($pattern,'',$text);
@@ -262,8 +290,21 @@ CONF;
             $lines[]='# wpctl static';
             $lines[]='set $wpctl_browser_policy "";';
             $match=$public?'$wpctl_request ~ "^(GET|HEAD)::'.public_install_path().public_asset_pattern():'$request_uri ~ "^'.asset_pattern();
-            $lines[]='if ('.$match.'$") { '.($public?'set $wpctl_asset 1; ':'').'set $wpctl_skip 0; set $wpctl_cookie ""; set $wpctl_browser_policy "private, no-store"; }';
-            $lines[]='add_header Cache-Control $wpctl_browser_policy always;';
+            $browser=$public?($d['browser']??browser_mode($text)):'strict';
+            ensure(in_array($browser,['strict','validate','fingerprint'],true));
+            $policy=$browser==='strict'?'private, no-store':'private, no-cache, must-revalidate';
+            if ($browser!=='strict') $lines[]='# wpctl browser '.$browser;
+            $lines[]='if ('.$match.'$") { '.($public?'set $wpctl_asset 1; ':'').'set $wpctl_skip 0; set $wpctl_cookie ""; set $wpctl_browser_policy "'.$policy.'"; }';
+            if ($browser==='fingerprint') {
+                $lines[]='set $wpctl_fingerprint "$wpctl_browser_policy:$uri";';
+                $lines[]='if ($wpctl_fingerprint ~ "^private, no-cache, must-revalidate:.*[.][a-f0-9]{16,64}[.][^.]+$") { set $wpctl_browser_policy "private, max-age=31536000, immutable"; }';
+            }
+            if ($browser==='strict') $lines[]='add_header Cache-Control $wpctl_browser_policy always;';
+            else {
+                ensure(!preg_match('/^\s*proxy_(hide|pass)_header\s+Cache-Control\s*;/mi',$base));
+                $lines[]='proxy_hide_header Cache-Control;';
+                $lines[]='add_header Cache-Control '.browser_variable().' always;';
+            }
         }
     }
     if ($gated) {

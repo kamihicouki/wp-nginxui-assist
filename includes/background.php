@@ -130,7 +130,7 @@ function issue_tickets($path,$token,&$files) {
     }
 }
 
-function ticket_request($path,$encoding,$nonce='',$expected='') {
+function ticket_request($path,$encoding,$nonce='',$expected='',$probe=false) {
     ensure(can_warm($path,$expected?array_merge(config(),['warm'=>true]):config()) && ticket_path($path));
     ensure(home_url()==='https://'.site_domain());
     $token=bin2hex(random_bytes(32));
@@ -145,7 +145,7 @@ function ticket_request($path,$encoding,$nonce='',$expected='') {
         ensure(wp_remote_retrieve_response_code($r)===200);
         $status=wp_remote_retrieve_header($r,'X-WPCTL-Cache');
         if ($expected) ensure(wp_remote_retrieve_header($r,'X-WPCTL-Build')===$expected);
-        else ensure(in_array($status,['MISS','HIT','EXPIRED','STALE','UPDATING'],true));
+        else ensure(($probe && $status==='BYPASS') || in_array($status,['MISS','HIT','EXPIRED','STALE','UPDATING'],true));
         return $status;
     } finally {
         foreach ($files as $file) unlink($file);
