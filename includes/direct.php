@@ -75,7 +75,7 @@ function protected_text($text) {
     return preg_replace('~^[ \t]*(?:(?:proxy|fastcgi)_cache_valid 200 [1-9][0-9]{0,3}m|gzip (?:on|off)|client_max_body_size [0-9]+[mk]?|(?:proxy|fastcgi)_(?:read|send|connect)_timeout [0-9]+s|# [A-Za-z0-9 _.-]+)(?:;)?[ \t]*\r?\n~m','',$text);
 }
 function legacy_file($text) {
-    $pattern='~^[ \t]*include[ \t]+/etc/nginx/(wpctl/([a-zA-Z0-9_-]+)/\2\.conf);[ \t]*$~m';
+    $pattern='~^[ \t]*include[ \t]+/etc/nginx/(wpctl/([a-zA-Z0-9_-]+)(?:/\2)?\.conf);[ \t]*$~m';
     return preg_match_all($pattern,$text,$matches)===1 ? [$matches[0][0],$matches[1][0]] : [];
 }
 function migrate_text($text,$c) {
@@ -159,7 +159,9 @@ CONF;
     }
     $base=preg_replace($pattern,'',$text);
     ensure(strpos($base,$begin)===false);
-    $rx='~^([ \t]*)location\s+/\s*\{[ \t]*\R([^{}]*?)^([ \t]*)\}~m';
+    // 正規ホストへの固定転送は管理範囲外に残す。それ以外のネストは扱わない。
+    $redirect='(?:[ \t]*(?:\#[^\r\n]*)?\R)*[ \t]*if\s*\(\$host\s*=\s*"www[.][a-zA-Z0-9.-]+"\s*\)\s*\{\s*return 301 https://[a-zA-Z0-9.-]+\$request_uri;\s*\}[ \t]*\R';
+    $rx='~^([ \t]*)location\s+/\s*\{[ \t]*\R(?:'.$redirect.')?([^{}]*?)^([ \t]*)\}~m';
     ensure(preg_match_all($rx,$base,$loc,PREG_SET_ORDER|PREG_OFFSET_CAPTURE)>=1);
     $loc=array_values(array_filter($loc,static function($match) {
         return preg_match('/^\s*(proxy|fastcgi)_pass\s+/m',$match[2][0]);
@@ -210,7 +212,9 @@ CONF;
         ensure(preg_match('/^[A-Za-z0-9_-]+$/D',$zone));
         $lines[]=$mode.'_cache '.$zone.';';
     }
-    ensure(!preg_match('/^\s*(?:proxy|fastcgi)_(?:cache_valid|cache_bypass|no_cache)\s/m',$base));
+    $policies=preg_replace('/^\h*proxy_cache_valid (?:200|404|500) 0s;\h*$/m','',$base);
+    ensure(!preg_match('/^\s*(?:proxy|fastcgi)_(?:cache_valid|cache_bypass|no_cache)\s/m',$policies));
+    ensure(!preg_match('/^\s*proxy_cache_valid\s/m',$body));
     if ($public) {
         ensure(preg_match('/^\s*proxy_cache (?!off;)[\w-]+;/m',implode("\n",$lines)."\n".$body));
         $lines[]='set $wpctl_asset 0;';
@@ -237,7 +241,7 @@ CONF;
         $lines[]=$gated?'auth_request /__wpctl_auth;':'auth_request /__wpctl_asset;';
         $lines[]='auth_request_set $wpctl_readonly $upstream_http_x_wpctl_readonly;';
         $lines[]='auth_request_set $wpctl_rev $upstream_http_x_wpctl_revision;';
-        $lines[]='proxy_cache_key "'.($gated?'wpctl':'wpctl-public').':$scheme:$host:$request_uri:$wpctl_rev";';
+        $lines[]='proxy_cache_key "'.($gated?'wpctl':(preg_match('/^\s*proxy_ignore_headers\s+Vary;/m',$base)?'wpctl-public:$http_accept_encoding':'wpctl-public')).':$scheme:$host:$request_uri:$wpctl_rev";';
         $lines[]='add_header X-WPCTL-Cache $upstream_cache_status always;';
     }
     $lines[]='set $wpctl_skip 0;';
@@ -247,10 +251,10 @@ CONF;
         $lines[]='if ($uri ~ "[.]") { set $wpctl_skip 1; }';
         $lines[]='if ($request_uri ~ "[?]") { set $wpctl_skip 1; }';
         if ($assets) {
-            if ($public) $lines[]='if ($uri ~* "^/(wp-content|wp-includes)/") { set $wpctl_skip 1; }';
+            if ($public) $lines[]='if ($uri ~* "^'.public_install_path().'/(wp-content|wp-includes)/") { set $wpctl_skip 1; }';
             $lines[]='# wpctl static';
             $lines[]='set $wpctl_browser_policy "";';
-            $match=$public?'$wpctl_request ~ "^(GET|HEAD)::'.public_asset_pattern():'$request_uri ~ "^'.asset_pattern();
+            $match=$public?'$wpctl_request ~ "^(GET|HEAD)::'.public_install_path().public_asset_pattern():'$request_uri ~ "^'.asset_pattern();
             $lines[]='if ('.$match.'$") { '.($public?'set $wpctl_asset 1; ':'').'set $wpctl_skip 0; set $wpctl_cookie ""; set $wpctl_browser_policy "private, no-store"; }';
             $lines[]='add_header Cache-Control $wpctl_browser_policy always;';
         }
@@ -330,7 +334,7 @@ function commit_site($c,$old,$text,$recoveryCode=null) {
             $current=snapshot($c);
             ensure($current['text']===$text && $current['meta']===$old['meta'] && probe()===$code);
             if (strpos($text,'# wpctl static')!==false) {
-                $asset=wp_safe_remote_get(home_url('/wp-content/plugins/wp-nginxui-ctl/assets/admin.css'),['timeout'=>8,'redirection'=>0,'cookies'=>[],'limit_response_size'=>524288]);
+                $asset=wp_safe_remote_get(site_url('/wp-content/plugins/wp-nginxui-ctl/assets/admin.css'),['timeout'=>8,'redirection'=>0,'cookies'=>[],'limit_response_size'=>524288]);
                 ensure(wp_remote_retrieve_response_code($asset)===$code);
                 if ($code===200) ensure(hash_file('sha256',dirname(__DIR__).'/assets/admin.css')===hash('sha256',wp_remote_retrieve_body($asset)));
             }

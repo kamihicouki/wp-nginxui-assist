@@ -1,6 +1,7 @@
 <?php
 define('ABSPATH',__DIR__);
 function add_action() {}
+function site_url() {return 'https://example.test'.($GLOBALS['prefix']??'');}
 foreach (['rules','generation','static','direct'] as $f) require dirname(__DIR__).'/includes/'.$f.'.php';
 $d=['mode'=>'detail','cache'=>'on','assets'=>'on','pages'=>'on','zone'=>'demo','minutes'=>10,'exclude'=>"/checkout\n/wp-content/themes/club"];
 foreach (['',"    proxy_set_header Host \$host;\n"] as $headers) {
@@ -28,3 +29,8 @@ if (WPCTL\managed_fields($replaced)['exclude']!==['/special']) throw new Excepti
 $pagesOnly=WPCTL\candidate($updated,['assets'=>'off']+$rich);
 if (strpos($pagesOnly,'wpctl_cookie')!==false || strpos($pagesOnly,'# wpctl public pages')===false) throw new Exception('pages-only cookie');
 if (WPCTL\candidate($pagesOnly,['assets'=>'off']+$rich)!==$pagesOnly) throw new Exception('pages-only repeat');
+
+$prefix='/cms';
+$nested=WPCTL\candidate($base,$d);
+foreach (['/cms/wp-content/plugins/wp-nginxui-ctl/includes/public-revision.php','(GET|HEAD)::/cms'] as $expected)
+    if (strpos($nested,$expected)===false) throw new Exception('nested install');

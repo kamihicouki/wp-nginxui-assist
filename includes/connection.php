@@ -30,6 +30,21 @@ function api($cfg,$route,$payload=null) {
     if ($code!==200 || !is_array($data)) throw new \RuntimeException('API '.(int)$code);
     return $data;
 }
+// www は同じファイル内で正規ホストへ固定転送する場合だけ別名として許可する。
+function canonical_hosts($plain,$host) {
+    $blocks=preg_split('/^\s*server\s*\{/m',$plain);
+    array_shift($blocks);
+    if (!$blocks || count($blocks)!==preg_match_all('/\bserver\s*\{/',$plain)) return false;
+    $h=preg_quote($host,'~');
+    foreach ($blocks as $block) {
+        if (preg_match_all('/\bserver_name\s+([^;{}]+);/i',$block,$names)!==1) return false;
+        $names=preg_split('/\s+/',strtolower(trim($names[1][0])));
+        if ($names===[$host]) continue;
+        if ($names!==[$host,'www.'.$host]) return false;
+        if (!preg_match('~^\s*location\s+/\s*\{\s*if\s*\(\$host\s*=\s*"www[.]'.$h.'"\s*\)\s*\{\s*return 301 https://'.$h.'\$request_uri;\s*\}~m',$block)) return false;
+    }
+    return true;
+}
 function snapshot($c) {
     $host=site_domain();
     ensure(preg_match('/^[a-z0-9][a-z0-9.-]+$/D',$host));
@@ -50,7 +65,7 @@ function snapshot($c) {
         preg_match_all('/\bserver_name\s+([^;{}]+);/i',$plain,$m);
         $names=preg_split('/\s+/',strtolower(trim(implode(' ',$m[1]))));
         if (!in_array($host,$names,true)) continue;
-        ensure(!array_diff($names,[$host]) && count($m[1])===preg_match_all('/\bserver\s*\{/',$plain) && empty($row['dir']));
+        ensure(canonical_hosts($plain,$host) && empty($row['dir']));
         $matches[]=[$name,$text,$raw['filepath']];
     }
     ensure(count($matches)===1);
