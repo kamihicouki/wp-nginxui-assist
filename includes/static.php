@@ -49,3 +49,13 @@ function public_cookie_block() {
         '    proxy_set_header Cookie $wpctl_cookie;'."\n".
         "    # wpctl cookies end\n";
 }
+
+// 認証サブリクエストで server の rewrite が再実行されても除外先には元の Cookie を渡す。
+function asset_cookie_exclusions($block,$paths) {
+    $restore='    if ($request_uri ~* "'.excluded_uri_pattern().'") { set $wpctl_cookie $http_cookie; }'."\n";
+    foreach ($paths as $path) {
+        $restore.='    if ($request_uri ~* "^'.$path.'") { set $wpctl_cookie $http_cookie; }'."\n";
+    }
+    $anchor='    proxy_set_header Cookie';
+    return str_replace($anchor,$restore.$anchor,$block);
+}

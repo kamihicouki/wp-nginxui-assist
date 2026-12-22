@@ -59,6 +59,20 @@ WPCTL\direct_action('apply',$fetch());
 assert_link($body===$original && $count===4,'automatic recovery on 502');
 assert_link($good===get_option('wpctl_backup') && !get_option('wpctl_pending_backup'),'preserve last backup');
 blocked_link(function()use($body){WPCTL\candidate("proxy_no_cache 1;\n".$body,['mode'=>'simple','cache'=>'keep']);},'inherited policy');
+$body=WPCTL\candidate($original,['mode'=>'detail','cache'=>'on','pages'=>'on','zone'=>'demo','minutes'=>10,'exclude'=>'/trial-private']);
+$answers=['HIT','HIT','MISS','HIT','MISS','HIT'];
+$publicMock=function($previous,$args,$url) use (&$answers) {
+    if ($url!=='https://example.test/trial/') return $previous;
+    return ['response'=>['code'=>200],'headers'=>['X-WPCTL-Cache'=>array_shift($answers)],'body'=>''];
+};
+add_filter('pre_http_request',$publicMock,100,3);
+WPCTL\verify_public_pages(WPCTL\saved_connection(),'/trial/');
+assert_link(WPCTL\cache_ready() && !WPCTL\generation_active(),'public purge independent of Basic');
+WPCTL\invalidate('/trial/');
+WPCTL\warm('/trial/');
+assert_link(!$answers,'public warm checks HIT');
+remove_filter('pre_http_request',$publicMock,100);
+$body=$original;
 WPCTL\connect_site(['disconnect'=>1,'confirm'=>1]);
 foreach(['view','config','engineer','restore'] as $cap)wp_get_current_user()->remove_cap('wpctl_local_'.$cap);
 
@@ -85,3 +99,13 @@ blocked_link(function(){WPCTL\background_warm('/wp-admin/');},'excluded admin');
 assert_link(!array_filter($seen,'is_file'),'tickets removed on success and failure');
 delete_option('wpctl_direct');
 $user->remove_cap('wpctl_local_purge');
+
+$headers=['X-WPCTL-Cache'=>'MISS','X-Cache'=>'HIT'];
+$mock=function($previous,$args,$url) use (&$headers) {
+    return ['response'=>['code'=>200],'headers'=>$headers,'body'=>''];
+};
+add_filter('pre_http_request',$mock,99,3);
+assert_link(WPCTL\cache_request('/trial/')==='MISS','prefer plugin cache status');
+unset($headers['X-WPCTL-Cache']);
+assert_link(WPCTL\cache_request('/trial/')==='HIT','legacy cache status');
+remove_filter('pre_http_request',$mock,99);

@@ -114,10 +114,15 @@ function plan($id, $event, $config) {
     return $result;
 }
 
+// プレビュー、再生成、Nginx の常時除外は同じ境界を使う。
+function excluded_uri_pattern() {
+    return '/(wp-admin|wp-login[.]php|wp-json|xmlrpc[.]php|cart|checkout|my-account|contact|inquiry|application|private|protected|restricted)(/|$)';
+}
+
 function can_warm($path,$config) {
     if (!$config['warm'] || !valid_path($path)) return false;
     foreach ($config['policy']['exclude'] as $prefix) {
         if (stripos(rawurldecode($path),$prefix) === 0) return false;
     }
-    return !preg_match('#/(wp-admin|wp-login\.php|wp-json|xmlrpc\.php|cart|checkout|my-account)(/|$)#i',rawurldecode($path));
+    return !preg_match('#'.excluded_uri_pattern().'#i',rawurldecode($path));
 }

@@ -3,6 +3,18 @@
 require_once __DIR__.'/static.php';
 header('Cache-Control: no-store');
 $uri=$_SERVER['HTTP_X_WPCTL_PATH']??'';
+// HTML はパスごとの世代だけを照合し、本文や WordPress を読み込まない。
+if (strlen($uri)<=1500 && preg_match('#^/(?!/)[a-zA-Z0-9%_/~-]*$#D',$uri)) {
+    $file=dirname(__DIR__,3).'/cache/wpctl/'.hash('sha256',$uri);
+    $revision=is_file($file)?file_get_contents($file):'initial';
+    if ($revision!=='initial' && !preg_match('/^[a-f0-9]{32}$/D',(string)$revision)) {
+        http_response_code(503);
+        exit;
+    }
+    header('X-WPCTL-Revision: '.hash('sha256',"public-page\n".$revision));
+    http_response_code(204);
+    exit;
+}
 $digest=strlen($uri)<=1500 && preg_match('~^'.\WPCTL\public_asset_pattern().'$~D',$uri) ? \WPCTL\asset_revision(dirname(__DIR__,4),$uri) : false;
 if (!$digest) {
     // 実ファイルが存在しないときは古いキャッシュも新規保存も使わない。

@@ -67,6 +67,8 @@ http {{
                         return r.headers["X-Cache"]
                 self.assertEqual(read("/news"),"MISS")
                 self.assertEqual(read("/news"),"HIT")
+                self.assertEqual(read("/news", **{"Cache-Control":"max-age=0"}),"HIT")
+                self.assertEqual(read("/news", **{"Cache-Control":"no-store"}),"BYPASS")
                 self.assertEqual(read("/news",Cookie="wordpress_logged_in_1=x"),"BYPASS")
                 self.assertEqual(read("/news",Authorization="Bearer demo"),"BYPASS")
                 for path in ["/special","/inquiry/","/application/step","/wp-json/contact-form-7/v1/","/sub/wp-admin/admin-ajax.php","/wp-admin/","/news?preview=1","/checkout/"]:
@@ -142,6 +144,8 @@ http {{
                     exc.exception.close()
                 for path in ['/wp-admin/admin.php','/wp-content/uploads/private/doc.png','/wp-content/themes/demo/app.css?preview=1']:
                     self.assertEqual(read(path=path,Cookie=cookie)[0],'BYPASS')
+                for path in ['/wp-content/themes/club/personal.css','/wp-content/uploads/2025/02/private/secret.png']:
+                    self.assertEqual(read(path=path,Cookie=cookie),('BYPASS',b'public:'+cookie.encode()))
                 for auth in [None,'Basic YTpj']:
                     with self.assertRaises(HTTPError) as exc:
                         read(auth)
@@ -198,6 +202,20 @@ http {{
                 headers = {'Cookie':'wordpress_logged_in_demo=yes'} if cookie else {}
                 with urlopen(Request(f'http://127.0.0.1:{proxy}/{path}',headers=headers),timeout=3) as r:
                     return r.headers['X-WPCTL-Cache'], r.read()
+            import hashlib
+            (root / 'news').mkdir()
+            article = root / 'news/index.php'
+            article.write_text('<?php echo "first";')
+            self.assertEqual(get('news/'), ('MISS', b'first'))
+            self.assertEqual(get('news/'), ('HIT', b'first'))
+            article.write_text('<?php echo "after";')
+            self.assertEqual(get('news/', True), ('BYPASS', b'after'))
+            self.assertEqual(get('news/'), ('HIT', b'first'))
+            cache = root / 'wp-content/cache/wpctl'
+            cache.mkdir(parents=True)
+            (cache / hashlib.sha256(b'/news/').hexdigest()).write_text('1'*32)
+            self.assertEqual(get('news/'), ('MISS', b'after'))
+            self.assertEqual(get('news/'), ('HIT', b'after'))
             for ext in ['png','css','js']:
                 path = 'wp-content/uploads/2026/12/sample.' + ext
                 file = root / path
@@ -215,7 +233,7 @@ http {{
                     get(path)
                 self.assertEqual(err.exception.code,404)
                 err.exception.close()
-            for path in ['wp-content/uploads/private/img.png','wp-content/uploads/2026/12/private/img.png','wp-admin/index.html']:
+            for path in ['wp-content/uploads/private/img.png','wp-content/uploads/2026/12/private/img.png','wp-admin/index.html','wp-content/themes/club/demo.css']:
                 (root / path).parent.mkdir(parents=True,exist_ok=True)
                 (root / path).write_bytes(b'file')
                 for logged in (True,False):

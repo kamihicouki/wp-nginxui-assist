@@ -3,7 +3,8 @@ namespace WPCTL;
 defined('ABSPATH') || exit;
 
 function cache_ready() {
-    return generation_active() || !empty(saved_connection()['purge_key']) || (bool)has_filter('wpctl_direct_purge');
+    $c=saved_connection();
+    return !empty($c['generation']) || !empty($c['public_pages']) || !empty($c['purge_key']) || (bool)has_filter('wpctl_direct_purge');
 }
 
 // テーマや他のプラグインからも使える。呼び出し元で操作権限を検証する。

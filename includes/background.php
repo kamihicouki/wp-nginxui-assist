@@ -105,8 +105,14 @@ function background_notice() {
 }
 add_action('admin_notices',__NAMESPACE__.'\\background_notice');
 
+// エンコードされた日本語スラッグを許可し、ASCII 記号の別表現や不正な UTF-8 は拒否。
+function ticket_path($path) {
+    return valid_path($path) && strpos($path,'//')===false && strpos($path,'.')===false
+        && !preg_match('/%(?![89A-Fa-f][0-9a-fA-F])/',$path) && preg_match('//u',rawurldecode($path))===1;
+}
+
 function ticket_request($path,$encoding) {
-    ensure(can_warm($path,config()) && !preg_match('/[.%]/',$path) && strpos($path,'//')===false);
+    ensure(can_warm($path,config()) && ticket_path($path));
     ensure(home_url()==='https://'.site_domain());
     $dir=ticket_dir();
     ensure(is_dir($dir) || wp_mkdir_p($dir));

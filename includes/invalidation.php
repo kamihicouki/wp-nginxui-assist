@@ -16,7 +16,9 @@ function cache_request($path,$key='') {
     $code=wp_remote_retrieve_response_code($r);
     if ($key!=='') {ensure($code===204);return 'accepted';}
     ensure($code===200);
-    return strtoupper(trim((string)wp_remote_retrieve_header($r,'X-Cache')));
+    $status=wp_remote_retrieve_header($r,'X-WPCTL-Cache');
+    if (!$status) $status=wp_remote_retrieve_header($r,'X-Cache');
+    return is_string($status)?strtoupper(trim($status)):'';
 }
 function verify_purge($c,$path,$key) {
     ensure(!empty($c['token']) && preg_match('/^[A-Za-z0-9_-]{32,128}$/D',$key) && $key!==$c['token']);
@@ -30,10 +32,27 @@ function verify_purge($c,$path,$key) {
     ensure(update_option('wpctl_direct',seal($c),false));
     return '個別削除後の MISS と再生成後の HIT を確認しました。';
 }
+function verify_public_pages($c,$path) {
+    ensure(!empty($c['token']) && empty($c['generation']) && can_warm($path,config()) && strpos($path,'.')===false);
+    $site=snapshot($c);
+    ensure(strpos($site['text'],'# wpctl public pages')!==false && $c['domain']===site_domain());
+    cache_request($path);
+    ensure(cache_request($path)==='HIT');
+    rotate_page($path);
+    ensure(cache_request($path)==='MISS' && cache_request($path)==='HIT');
+    ensure(binding(saved_connection())===binding($c) && snapshot($c)['rev']===$site['rev']);
+    if (empty($c['public_pages'])) {
+        $c['public_pages']=true;
+        unset($c['purge_key']);
+        ensure(update_option('wpctl_direct',seal($c),false));
+    }
+    return '世代の変更後に MISS → HIT を確認し、公開ページの個別更新を有効にしました。';
+}
 function invalidate($path) {
     ensure(valid_path($path));
     $c=saved_connection();
-    if (generation_active()) {
+    if (generation_active() || !empty($c['public_pages'])) {
+        ensure(($c['domain']??'')===site_domain());
         rotate_page($path);
         return '旧キャッシュを無効化しました';
     }
