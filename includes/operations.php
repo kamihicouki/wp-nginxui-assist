@@ -67,6 +67,10 @@ function save_permissions($site,$data) {
 
 // キュー処理は排他ロック内で実行。本文、トークン、接続先は記録しない。
 function record_job($job,$status) {
+    if (isset($job->generation)) {
+        $results=[$job->generation=>['path'=>$job->path,'phase'=>$job->phase,'time'=>time(),'status'=>$status]]+get_option('wpctl_results',[]);
+        update_option('wpctl_results',array_slice($results,0,100,true),false);
+    }
     $rows = get_option('wpctl_history',[]);
     array_unshift($rows,[time(),$job->path,$job->phase,(int)$job->attempts+1,$status]);
     update_option('wpctl_history',array_slice($rows,0,100),false);
@@ -103,12 +107,16 @@ function operation_result($site,$op,$text) {
         return;
     }
     if ($op==='test' && is_array($data)) {
+        if (isset($data['targets'])) {
+            echo '<p>'.($data['enabled']?'自動更新オン':'自動更新停止中').' ／ '.($data['ready']?'接続済み':'個別更新未確認').' ／ '.($data['automatic']?'おまかせ＋指定ルール':'指定ルールのみ').'</p>';
+            $data=$data['targets'];
+        }
         echo '<p>更新対象は '.count($data).' 件です。キャッシュは変更していません。</p>';
         if (!$data) { echo '<p>公開状態と、投稿タイプに一致するルールがあるか確認してください。</p>'; return; }
         echo '<table class="widefat striped"><thead><tr><th>ページ</th><th>優先度</th><th>処理</th></tr></thead><tbody>';
         foreach ($data as $path=>$job) {
             $action=['now'=>'削除後すぐ再生成','later'=>'削除後5分から再生成','purge'=>'削除のみ'][$job['action']] ?? '';
-            echo '<tr><td>'.esc_html($path).'</td><td>'.(int)$job['priority'].'</td><td>'.esc_html($action).'</td></tr>';
+            echo '<tr><td>'.esc_html($path.' '.($job['reason']??'')).'</td><td>'.(int)$job['priority'].'</td><td>'.esc_html($action).'</td></tr>';
         }
         echo '</tbody></table>';
         return;

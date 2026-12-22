@@ -37,7 +37,8 @@ jobs:
           wp config create --dbname=wordpress --dbuser=root --dbhost=127.0.0.1 --dbpass=''
           wp core install --url=https://example.test --title=Test --admin_user=test --admin_password="$(openssl rand -hex 16)" --admin_email=test@example.test --skip-email
           wp rewrite structure '/%postname%/'
-          ln -s "$GITHUB_WORKSPACE" wp-content/plugins/wp-nginxui-ctl
-          wp plugin activate wp-nginxui-ctl
+          ln -s "$GITHUB_WORKSPACE" wp-content/plugins/wp-nginxui-assist
+          wp plugin activate wp-nginxui-assist
           wp eval-file "$GITHUB_WORKSPACE/tests/connection.php"
           wp eval-file "$GITHUB_WORKSPACE/tests/wordpress.php"
+          wp eval-file "$GITHUB_WORKSPACE/tests/assist.php"

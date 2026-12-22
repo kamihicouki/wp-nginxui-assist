@@ -5,6 +5,7 @@ defined('ABSPATH') || exit;
 function install() {
     global $wpdb;
     require_once ABSPATH.'wp-admin/includes/upgrade.php';
+    install_dependencies();
     dbDelta("CREATE TABLE {$wpdb->prefix}wpctl_jobs (
         id char(64) NOT NULL,
         generation char(36) NOT NULL,
@@ -18,7 +19,7 @@ function install() {
         KEY due (due)
     ) ".$wpdb->get_charset_collate().";");
 }
-register_activation_hook(dirname(__DIR__).'/wp-nginxui-ctl.php', __NAMESPACE__.'\\install');
+register_activation_hook(dirname(__DIR__).'/wp-nginxui-assist.php', __NAMESPACE__.'\\install');
 
 function schedule($due) {
     $existing = wp_next_scheduled('wpctl_tick');
@@ -27,7 +28,7 @@ function schedule($due) {
     wp_schedule_single_event($due,'wpctl_tick');
 }
 
-function enqueue($paths, $owner = 0) {
+function enqueue($paths, $owner = 0, $generation=null) {
     global $wpdb;
     $ok=true;
     foreach ($paths as $path=>$job) {
@@ -38,33 +39,36 @@ function enqueue($paths, $owner = 0) {
              VALUES (%s,%s,%s,%s,%d,%d,%d)
              ON DUPLICATE KEY UPDATE generation=VALUES(generation),phase=VALUES(phase),
              priority=GREATEST(priority,VALUES(priority)),due=VALUES(due),owner=VALUES(owner),attempts=0",
-            hash('sha256',$path),wp_generate_uuid4(),$path,$job['action'],$job['priority'],time(),$owner
+            hash('sha256',$path),$generation??wp_generate_uuid4(),$path,$job['action'],$job['priority'],time(),$owner
         ));
         if (!$saved) { $ok=false; update_option('wpctl_queue_error',time(),false); }
     }
-    if ($paths) {
-        schedule(time());
-        if (generation_active() && !has_action('shutdown',__NAMESPACE__.'\\tick')) add_action('shutdown',__NAMESPACE__.'\\tick');
-    }
+    if ($paths) schedule(time());
     return $ok;
 }
 
 function register_events() {
     if (!config()['enabled'] || !cache_ready()) return;
+    track_changes();
     $before = [];
     $capture = function($id) use (&$before) {
+        if (wp_is_post_revision($id)) return;
         $before[$id] = plan($id,'post',config());
     };
     add_action('pre_post_update',$capture);
     add_action('before_delete_post',$capture);
     $flush = function($id) use (&$before) {
+        if (current_filter()!=='deleted_post' && wp_is_post_revision($id)) return;
         // deleted_post の時点では WordPress のオブジェクトキャッシュに投稿が残る。
         $new = current_filter()==='deleted_post' ? [] : plan($id,'post',config());
-        foreach (($before[$id] ?? []) as $path=>$rule) {
+        global $wpctl_meta,$wpctl_structural;
+        $prior=$before[$id]??[];
+        if (!empty($wpctl_meta[$id]) && empty($wpctl_structural[$id]) && current_filter()!=='deleted_post') $prior=[];
+        foreach ($prior as $path=>$rule) {
             if (!isset($new[$path])) $new[$path] = ['priority'=>$rule['priority'],'action'=>'purge'];
         }
+        if (!skip_unchanged($id,$new,$before[$id]??[])) enqueue($new);
         unset($before[$id]);
-        enqueue($new);
     };
     add_action('wp_after_insert_post',$flush,99);
     add_action('deleted_post',$flush,99);
@@ -104,8 +108,12 @@ function tick() {
         $deadline=microtime(true)+40;
         if ($worker && wp_doing_cron() && !repair_apache()) { schedule(time()+60); return; }
         $server=generation_active() && !$worker?" AND phase != 'warm'":'';
-        $jobs = $wpdb->get_results($wpdb->prepare("SELECT * FROM $table WHERE due <= %d $server AND attempts < 5 ORDER BY priority DESC,due,id LIMIT 10",time()));
-        foreach ($jobs as $j) {
+        $jobs = $wpdb->get_results($wpdb->prepare("SELECT * FROM $table WHERE due <= %d $server AND attempts < 5 ORDER BY (phase='warm'),priority DESC,due,id LIMIT 10",time()));
+        // 同じワーカー内で無効化を先に済ませ、残り時間で即時生成する。
+        while ($jobs) {
+            $j=array_shift($jobs);
+            if ($j->phase==='warm' && !$wpdb->get_var($wpdb->prepare(
+                "SELECT 1 FROM $table WHERE id=%s AND generation=%s AND phase='warm'",$j->id,$j->generation))) continue;
             if (($worker || $j->phase==='warm') && microtime(true)>=$deadline) break;
             $where = ['id'=>$j->id,'generation'=>$j->generation];
             if ($j->owner ? !user_can((int)$j->owner,'wpctl_local_purge') : !config()['enabled']) {
@@ -125,16 +133,24 @@ function tick() {
                 } else {
                     record_job($j,invalidate($j->path));
                     if ($j->phase !== 'purge') {
-                        $wpdb->update($table,['phase'=>'warm','due'=>time()+($j->phase === 'later' ? 300 : 0),'attempts'=>0],$where);
+                        $changed=$wpdb->update($table,['phase'=>'warm','due'=>time()+($j->phase === 'later' ? 300 : 0),'attempts'=>0],$where);
+                        if ($changed && $j->phase==='now' && ($worker || (wp_doing_cron() && !generation_active()))) {
+                            $j->phase='warm';
+                            $j->attempts=0;
+                            $jobs[]=$j;
+                        }
                         continue;
                     }
                 }
                 $wpdb->delete($table,$where);
             } catch (\Throwable $e) {
+                if ($j->attempts >= 4 && $wpdb->get_var($wpdb->prepare(
+                    "SELECT 1 FROM $table WHERE id=%s AND generation=%s",$j->id,$j->generation))) flag_failure($j);
                 record_job($j,$j->attempts >= 4 ? '失敗' : '再試行待ち');
                 $wpdb->update($table,['attempts'=>$j->attempts+1,'due'=>time()+30*(2**$j->attempts)],$where);
             }
         }
+        deliver_alerts();
         $due = $wpdb->get_var("SELECT MIN(due) FROM $table WHERE attempts < 5".(generation_active() && !background_active()?" AND phase != 'warm'":""));
         if ($due) schedule(max(time()+1,(int)$due));
         else wp_clear_scheduled_hook('wpctl_tick');

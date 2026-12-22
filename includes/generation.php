@@ -34,7 +34,7 @@ location = /__wpctl_auth {
     proxy_set_header X-WPCTL-Encoding $http_accept_encoding;
     proxy_set_header X-WPCTL-Warm $http_x_wpctl_warm;
     proxy_set_header X-WPCTL-Path $request_uri;
-    proxy_pass UPSTREAM/wp-content/plugins/wp-nginxui-ctl/includes/check-basic.php;
+    proxy_pass UPSTREAM/wp-content/plugins/wp-nginxui-assist/includes/check-basic.php;
 }
 # wpctl auth end
 NGINX;
@@ -46,7 +46,7 @@ function generation_active() {
 
 add_action('admin_enqueue_scripts',function($hook){
     if ((!generation_active() && $hook!=='toplevel_page_wpctl') || !allowed('local','purge')) return;
-    wp_enqueue_script('wpctl-browser',plugin_dir_url(dirname(__DIR__).'/wp-nginxui-ctl.php').'assets/browser.js',[],filemtime(dirname(__DIR__).'/assets/browser.js'),true);
+    wp_enqueue_script('wpctl-browser',plugin_dir_url(dirname(__DIR__).'/wp-nginxui-assist.php').'assets/browser.js',[],filemtime(dirname(__DIR__).'/assets/browser.js'),true);
     wp_localize_script('wpctl-browser','wpctlBrowser',['nonce'=>wp_create_nonce('wpctl_browser'),'active'=>generation_active() && !background_active()]);
 });
 add_action('wp_ajax_wpctl_browser',function(){

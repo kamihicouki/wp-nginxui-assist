@@ -324,7 +324,7 @@ function commit_site($c,$old,$text,$recoveryCode=null) {
         $code=$recoveryCode??probe();
         if (strpos($text,'location = /__wpctl_asset {')!==false) ensure($code===200);
         if (strpos($text,'# wpctl auth begin')!==false) {
-            ensure(realpath(ABSPATH).'/wp-content/plugins/wp-nginxui-ctl/includes'===__DIR__);
+            ensure(realpath(ABSPATH).'/wp-content/plugins/wp-nginxui-assist/includes'===__DIR__);
         }
         ensure(binding(saved_connection())===binding($c) && snapshot($c)['rev']===$old['rev']);
         $backup=['snapshot'=>$old,'domain'=>$c['domain'],'ui'=>$c['ui'],'new'=>$text,'code'=>$code];
@@ -334,7 +334,7 @@ function commit_site($c,$old,$text,$recoveryCode=null) {
             $current=snapshot($c);
             ensure($current['text']===$text && $current['meta']===$old['meta'] && probe()===$code);
             if (strpos($text,'# wpctl static')!==false) {
-                $asset=wp_safe_remote_get(site_url('/wp-content/plugins/wp-nginxui-ctl/assets/admin.css'),['timeout'=>8,'redirection'=>0,'cookies'=>[],'limit_response_size'=>524288]);
+                $asset=wp_safe_remote_get(site_url('/wp-content/plugins/wp-nginxui-assist/assets/admin.css'),['timeout'=>8,'redirection'=>0,'cookies'=>[],'limit_response_size'=>524288]);
                 ensure(wp_remote_retrieve_response_code($asset)===$code);
                 if ($code===200) ensure(hash_file('sha256',dirname(__DIR__).'/assets/admin.css')===hash('sha256',wp_remote_retrieve_body($asset)));
             }

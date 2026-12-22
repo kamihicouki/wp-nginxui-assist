@@ -16,10 +16,11 @@ function defaults() {
         'policy' => ['mode'=>'proxy', 'minutes'=>10, 'exclude'=>['/contact','/inquiry','/application']],
         'enabled' => false,
         'warm' => true,
+        'automatic' => true,
         'warm_timeout' => DEFAULT_WARM_TIMEOUT,
         'rules' => [
             ['event'=>'post', 'type'=>'post', 'targets'=>['self','home','tax:category'], 'priority'=>50, 'action'=>'now'],
-            ['event'=>'post', 'type'=>'page', 'targets'=>['self'], 'priority'=>40, 'action'=>'later'],
+            ['event'=>'post', 'type'=>'page', 'targets'=>['self'], 'priority'=>40, 'action'=>'now'],
         ],
     ];
 }
@@ -37,6 +38,7 @@ function ensure($ok) {
 // 未知の属性を捨てて、接続情報と権限を設定ファイルから切り離す。
 function parse_config($input) {
     ensure(is_array($input) && ($input['version'] ?? null) === 1);
+    ensure(!array_key_exists('automatic',$input) || is_bool($input['automatic']));
     $p = $input['policy'] ?? [];
     ensure(in_array($p['mode'] ?? '', ['proxy','fastcgi'], true));
     ensure(is_int($p['minutes'] ?? null) && $p['minutes'] >= 1 && $p['minutes'] <= 1440);
@@ -58,7 +60,7 @@ function parse_config($input) {
             'priority'=>$r['priority'],'action'=>$r['action']];
     }
     return ['version'=>1,'policy'=>['mode'=>$p['mode'],'minutes'=>$p['minutes'],'exclude'=>array_values($p['exclude'])],
-        'enabled'=>$input['enabled'],'warm'=>$input['warm'],'warm_timeout'=>warm_timeout($input),'rules'=>$rules];
+        'enabled'=>$input['enabled'],'warm'=>$input['warm'],'warm_timeout'=>warm_timeout($input),'automatic'=>$input['automatic']??true,'rules'=>$rules];
 }
 
 function config() {
@@ -91,7 +93,7 @@ function path_of($url) {
     return valid_path($path) ? $path : null;
 }
 
-function plan($id, $event, $config) {
+function explicit_plan($id, $event, $config) {
     $post = get_post($id);
     if (!$post || $post->post_status !== 'publish' || !is_post_type_viewable($post->post_type)) return [];
     $result = [];

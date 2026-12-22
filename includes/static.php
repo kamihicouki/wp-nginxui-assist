@@ -36,7 +36,7 @@ location = /__wpctl_asset {
     proxy_set_header Content-Length "";
     proxy_set_header Host $host;
     proxy_set_header X-WPCTL-Path $request_uri;
-    proxy_pass UPSTREAM/wp-content/plugins/wp-nginxui-ctl/includes/public-revision.php;
+    proxy_pass UPSTREAM/wp-content/plugins/wp-nginxui-assist/includes/public-revision.php;
 }
 # wpctl auth end
 NGINX;
