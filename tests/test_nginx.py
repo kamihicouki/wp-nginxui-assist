@@ -161,12 +161,15 @@ http {{
     def test_refresh(self):
         self.check_assets(True)
 
-    def check_assets(self, refresh):
+    def test_swr(self):
+        self.check_assets(True, True)
+
+    def check_assets(self, refresh, swr=False):
         import shutil
         from contextlib import ExitStack
         from urllib.error import HTTPError
         origin, proxy = port(), port()
-        config = subprocess.check_output(['php', str(Path(__file__).with_name('public.php'))]+(['refresh'] if refresh else []), text=True)
+        config = subprocess.check_output(['php', str(Path(__file__).with_name('public.php'))]+(['swr' if swr else 'refresh'] if refresh else []), text=True)
         with tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
             root = Path(tmp).resolve()
             (root / 'logs').mkdir()
@@ -180,7 +183,20 @@ http {{
                     block,config=config.split('}\n',1)
                     mapping+=block+'}\n'
             gate = plugin / 'public-revision.php'
-            gate.write_text(gate.read_text().replace('<?php','<?php file_put_contents(__DIR__."/calls","x",FILE_APPEND);',1))
+            gate.write_text(gate.read_text().replace('<?php','<?php file_put_contents(__DIR__."/calls","x",FILE_APPEND); if(is_file(__DIR__."/fault")){http_response_code((int)file_get_contents(__DIR__."/fault"));exit;}',1))
+            (root / 'router.php').write_text('''<?php
+if ($_SERVER['REQUEST_URI']==='/wp-content/themes/test/slow.css') {
+    header('X-Accel-Expires: 1');
+    if (file_exists('update')) {
+        header('X-Accel-Expires: 30');
+        touch('started');
+        usleep(1200000);
+        echo 'new';
+    } else echo 'old';
+    exit;
+}
+return false;
+''')
             (root / 'nginx.conf').write_text(f"""
 daemon off;
 pid logs/nginx.pid;
@@ -197,11 +213,13 @@ http {{
     {mapping}
     server {{
         listen 127.0.0.1:{proxy};
+        {"" if swr else "error_page 403 =200 /forbidden;"}
+        location = /forbidden {{ return 200 'denied'; }}
         {config.replace('127.0.0.1:8443', f'127.0.0.1:{origin}')}
     }}
 }}
 """)
-            for number, cmd in [(origin, ['php','-S', f'127.0.0.1:{origin}']),
+            for number, cmd in [(origin, ['php','-d','opcache.enable_cli=0','-S', f'127.0.0.1:{origin}', 'router.php']),
                                 (proxy, [os.environ['TEST_NGINX'],'-p',str(root)+'/', '-c','nginx.conf','-e','stderr'])]:
                 proc = stack.enter_context(subprocess.Popen(cmd, cwd=root, stderr=subprocess.DEVNULL))
                 stack.callback(proc.terminate)
@@ -233,10 +251,14 @@ http {{
                 from concurrent.futures import ThreadPoolExecutor
                 self.assertEqual(get('news/'),('HIT', b'first'))
                 self.assertFalse((plugin / 'calls').exists())
-                with self.assertRaises(HTTPError) as denied:
-                    get('news/', **{'X-WPCTL-Rebuild':'f'*64})
-                self.assertEqual(denied.exception.code,403)
-                denied.exception.close()
+                if swr:
+                    with self.assertRaises(HTTPError) as denied:
+                        get('news/', **{'X-WPCTL-Rebuild':'f'*64})
+                    self.assertEqual(denied.exception.code,403)
+                    denied.exception.close()
+                else:
+                    # Only the outer 403 may use the site's custom page.
+                    self.assertEqual(get('news/', **{'X-WPCTL-Rebuild':'f'*64})[1], b'denied')
                 tickets=cache/'tickets'
                 tickets.mkdir()
                 nonce='a'*64
@@ -274,7 +296,48 @@ http {{
                     with urlopen(f'http://127.0.0.1:{proxy}/{loc}') as r:
                         self.assertEqual(len(r.headers.get_all('Cache-Control')),1)
                         self.assertIn(policy,r.headers.get('Cache-Control',''))
-            for ext in ['png','css','js']:
+            fault = plugin / 'fault'
+            path = 'wp-content/themes/test/failure.css?ver=1'
+            file = root / path.split('?')[0]
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_bytes(b'old')
+            self.assertEqual(get(path), ('MISS', b'old'))
+            file.write_bytes(b'new')
+            for code in [404, 429, 500, 502, 503, 504]:
+                fault.write_text(str(code))
+                self.assertEqual(get(path), ('HIT', b'old') if swr else ('BYPASS', b'new'), code)
+                if refresh:
+                    with self.assertRaises(HTTPError) as failed:
+                        get('news/', **{'X-WPCTL-Rebuild':'f'*64})
+                    self.assertEqual(failed.exception.code, 500)
+                    failed.exception.close()
+            if swr:
+                (plugin/'calls').unlink()
+                self.assertEqual(get(path+'2'), ('MISS', b'new'))
+                self.assertEqual(get(path), ('HIT', b'old'))
+                self.assertEqual(get(path, Authorization='Bearer test'), ('BYPASS', b'new'))
+                self.assertEqual(get(path, **{'Cache-Control':'no-cache'}), ('BYPASS', b'new'))
+                slow = 'wp-content/themes/test/slow.css'
+                self.assertEqual(get(slow), ('MISS', b'old'))
+                (root/'update').touch()
+                time.sleep(2.1)
+                start = time.monotonic()
+                self.assertEqual(get(slow), ('STALE', b'old'))
+                elapsed = time.monotonic()-start
+                self.assertLess(elapsed, 0.8)
+                for _ in range(100):
+                    if (root/'started').exists(): break
+                    time.sleep(.01)
+                self.assertTrue((root/'started').exists())
+                self.assertEqual(get(slow), ('UPDATING', b'old'))
+                time.sleep(1.3)
+                self.assertEqual(get(slow), ('HIT', b'new'))
+                self.assertFalse((plugin/'calls').exists())
+                print(f'STALE in {elapsed*1000:.1f} ms (origin 1200 ms)')
+            fault.unlink()
+            if not swr:
+                self.assertEqual(get(path), ('MISS', b'new'))
+            for ext in ([] if swr else ['png','css','js']):
                 path = 'wp-content/uploads/2026/12/sample.' + ext
                 file = root / path
                 file.parent.mkdir(parents=True,exist_ok=True)

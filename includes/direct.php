@@ -48,12 +48,16 @@ function direct_panel($c) {
         <p><input type="hidden" name="pages" value="off"><label><input type="checkbox" name="pages" value="on" '.checked(strpos($s['text'],'# wpctl public pages')!==false,true,false).'> 公開サイトのページを URL ごとに更新する</label></p>
         <p>外部 PURGE は不要です。下の「公開HTMLを裏で置換する」を有効にすると、通常のHTML取得時に転送先への世代確認が不要になります。反映後に「接続設定」で動作を検証してください。Basic 認証モードでは専用の世代管理を使います。</p>
         <p><input type="hidden" name="assets" value="off"><label><input type="checkbox" name="assets" value="on" '.checked(strpos($s['text'],'# wpctl static')!==false,true,false).'> ログイン中も公開画像・CSS・JavaScript・フォントをキャッシュする</label></p>
+        <p><label>公開ファイルの鮮度 <select name="freshness">
+        <option value="strict">厳密（毎回照合・障害時は配信元から取得）</option>
+        <option value="swr" '.selected(asset_freshness($s['text']),'swr',false).'>速度優先（期限切れでも先に返して裏で更新）</option></select></label>
+        <br>速度優先は公開サイト専用です。Nginx のバックグラウンド更新が必要です。初回は取得を待ち、同じ URL の変更や削除は更新まで反映されません。</p>
         <p><label>公開ファイルのブラウザ保存 <select name="browser">
         <option value="strict">即時反映（保存しない）</option>
         <option value="validate" '.selected(browser_mode($s['text']),'validate',false).'>毎回再検証（推奨）</option>
         <option value="fingerprint" '.selected(browser_mode($s['text']),'fingerprint',false).'>ハッシュ付きファイルだけ長期保存</option></select></label>
         <br>再検証では配信元の ETag 等を使用します。長期保存は app.0123456789abcdef.js のように内容ごとに名前を変える場合のみ選択してください。Basic 認証時は保存しません。</p>
-        <p>通常の公開サイトと Basic 認証の両方で使えます。固定の転送先とキャッシュ領域、Nginx の auth_request が必要です。テーマ、プラグイン、wp-includes、年月別の uploads が対象です。ファイルの変更は次の取得時に検出します。閲覧制限付きのファイルがある場合は有効にしないでください。</p>
+        <p>通常の公開サイトと Basic 認証の両方で使えます。固定の転送先とキャッシュ領域、Nginx の auth_request が必要です。テーマ、プラグイン、wp-includes、年月別の uploads が対象です。閲覧制限付きのファイルがある場合は有効にしないでください。</p>
         <p><input type="hidden" name="refresh" value="off"><label><input type="checkbox" name="refresh" value="on" '.checked(strpos($s['text'],'# wpctl refresh')!==false,true,false).'> 公開HTMLを裏で置換する</label></p>
         <p>公開ページ設定またはBasic認証のバックグラウンド生成が必要です。更新時は旧版を配信し、生成に成功した圧縮方式から切り替えます。削除のみのルールも新しい内容で置換します。非公開化やURL変更時はNginx UIで旧URLを除外し、再読み込みします。除外に失敗した場合は保存を止めます。</p>
         <details><summary>詳細設定の入力項目</summary><p>「詳細設定」を選ぶと反映されます。既存の独自設定は保持します。</p>
@@ -185,6 +189,9 @@ CONF;
     $assets=$d['cache']!=='off' && (($d['assets']??(strpos($text,'# wpctl static')!==false?'on':'off'))==='on');
     $pages=!$gated && $d['cache']!=='off' && (($d['pages']??(strpos($text,'# wpctl public pages')!==false?'on':'off'))==='on');
     $public=($pages || $assets) && !$gated;
+    $freshness=$d['freshness']??asset_freshness($text);
+    ensure(in_array($freshness,['strict','swr'],true));
+    $swr=$public && $assets && $freshness==='swr';
     $inspect=$gated || $public;
     $pattern='~^[ \t]*# wpctl begin\R.*?^[ \t]*# wpctl end\R~ms';
     ensure(substr_count($text,$begin)===substr_count($text,$end) && substr_count($text,$begin)<=1);
@@ -210,7 +217,8 @@ CONF;
         $publicGate=public_asset_gate($base,$body);
         if ($wasPublic) {
             $prefix=$loc[0][1][0].'    ';
-            ensure($authBlock[0]===$prefix.implode("\n".$prefix,$publicGate)."\n");
+            $previous=strpos($authBlock[0],'location = /__wpctl_origin {')!==false?public_asset_gate($base,$body,true):$publicGate;
+            ensure($authBlock[0]===$prefix.implode("\n".$prefix,$previous)."\n");
         }
     }
     if ($wasGated || $gated) {
@@ -253,7 +261,8 @@ CONF;
     if ($public) {
         ensure(preg_match('/^\s*proxy_cache (?!off;)[\w-]+;/m',implode("\n",$lines)."\n".$body));
         $lines[]='set $wpctl_asset 0;';
-        $gate=$publicGate;
+        $gate=$assets && !$swr?public_asset_gate($base,$body,true):$publicGate;
+        if ($assets) $lines[]='set $wpctl_static 0;';
     }
     if ($public && $assets) {
         // 既存の proxy_set_header が属する階層を保ち、他のヘッダーを落とさない。
@@ -261,6 +270,11 @@ CONF;
         preg_match_all('/^\s*server\s*\{/m',$before,$servers,PREG_OFFSET_CAPTURE);
         $start=$servers[0]?end($servers[0])[1]:0;
         $prefix=substr($before,$start);
+        if ($swr) {
+            check_asset_background(asset_server_directives($base,$loc[0][0][1]),$body);
+            $lines[]='# wpctl freshness swr';
+            $lines[]='set $wpctl_variant "";';
+        }
         ensure(!preg_match('/^\s*proxy_set_header\s+Cookie\s/im',$body."\n".$prefix));
         $atServer=!preg_match('/^\s*proxy_set_header\s/m',$body) &&
             preg_match('/^'.preg_quote($loc[0][1][0],'/').'proxy_set_header\s+/m',$prefix);
@@ -275,7 +289,7 @@ CONF;
         ensure(!preg_match('/^\s*add_header\s/m',substr($base,0,$offset)) || preg_match('/^\s*add_header\s/m',$body));
         $lines[]=$gated?'auth_request /__wpctl_auth;':'auth_request /__wpctl_asset;';
         $lines[]='auth_request_set $wpctl_readonly $upstream_http_x_wpctl_readonly;';
-        $lines[]='auth_request_set $wpctl_rev $upstream_http_x_wpctl_revision;';
+        $lines[]=$swr?'auth_request_set $wpctl_rev "$wpctl_variant$upstream_http_x_wpctl_revision";':'auth_request_set $wpctl_rev $upstream_http_x_wpctl_revision;';
         $lines[]='proxy_cache_key "'.($gated?'wpctl':(preg_match('/^\s*proxy_ignore_headers\s+Vary;/m',$base)?'wpctl-public:$http_accept_encoding':'wpctl-public')).':$scheme:$host:$request_uri:$wpctl_rev";';
         $lines[]='add_header X-WPCTL-Cache $upstream_cache_status always;';
     }
@@ -294,7 +308,7 @@ CONF;
             ensure(in_array($browser,['strict','validate','fingerprint'],true));
             $policy=$browser==='strict'?'private, no-store':'private, no-cache, must-revalidate';
             if ($browser!=='strict') $lines[]='# wpctl browser '.$browser;
-            $lines[]='if ('.$match.'$") { '.($public?'set $wpctl_asset 1; ':'').'set $wpctl_skip 0; set $wpctl_cookie ""; set $wpctl_browser_policy "'.$policy.'"; }';
+            $lines[]='if ('.$match.'$") { '.($public?'set $wpctl_asset 1; set $wpctl_static 1; ':'').'set $wpctl_skip 0; set $wpctl_cookie ""; set $wpctl_browser_policy "'.$policy.'"; }';
             if ($browser==='fingerprint') {
                 $lines[]='set $wpctl_fingerprint "$wpctl_browser_policy:$uri";';
                 $lines[]='if ($wpctl_fingerprint ~ "^private, no-cache, must-revalidate:.*[.][a-f0-9]{16,64}[.][^.]+$") { set $wpctl_browser_policy "private, max-age=31536000, immutable"; }';
@@ -330,6 +344,11 @@ CONF;
         $lines[]='if ($wpctl_skip = 0) { set $wpctl_asset 1; }';
     }
     if ($assets) $lines[]='if ($wpctl_skip = 1) { set $wpctl_cookie $http_cookie;'.($public?' set $wpctl_asset 0;':'').' }';
+    if ($swr) {
+        // 方式を再度切り替えたときに以前の速度優先の内容を再利用しない。
+        $id=preg_match('/set \$wpctl_variant swr-([a-f0-9]{16});/',$text,$m)?$m[1]:bin2hex(random_bytes(8));
+        $lines[]='if ($wpctl_static = 1) { set $wpctl_asset 0; set $wpctl_variant swr-'.$id.'; }';
+    }
     if (!preg_match('/^\s*'.$mode.'_cache_lock\s/m',$base)) $lines[]=$mode.'_cache_lock on;';
     $lines[]=$mode.'_cache_bypass $wpctl_skip;';
     $lines[]=$mode.'_no_cache $wpctl_skip $upstream_http_set_cookie'.($inspect?' $wpctl_readonly':'').';';
@@ -362,6 +381,11 @@ function probe() {
     return $code;
 }
 function write_site($c,$s,$text) {
+    // サイト側の検証付き書き込みが失敗しても直接 API には戻さない。
+    if (defined('WPCTL_SITE_WRITER')) {
+        ensure(is_callable(WPCTL_SITE_WRITER) && call_user_func(WPCTL_SITE_WRITER,$s,$text)===true);
+        return;
+    }
     api($c,'sites/'.rawurlencode($s['name']),['content'=>$text,'overwrite'=>true,'post_action'=>'reload_nginx']+$s['meta']);
 }
 function commit_site($c,$old,$text,$recoveryCode=null) {
@@ -408,7 +432,7 @@ function commit_site($c,$old,$text,$recoveryCode=null) {
                 return '反映されませんでした。旧設定を確認しました。権限と構文を確認してください。';
             }
             ensure($current['text']===$text && $current['meta']===$old['meta']);
-            write_site($c,$old,$old['text']);
+            write_site($c,$current,$old['text']);
             ensure(snapshot($c)['rev']===$old['rev'] && probe()===$code);
             delete_option('wpctl_pending_backup');
             return '異常を検出し、直前の設定とサイト応答を復元しました。';
@@ -440,7 +464,7 @@ function direct_action($op,$d) {
         foreach (get_option('wpctl_blocked_paths',[]) as $uri) {
             ensure(strpos($b['snapshot']['text'],'if ($uri = "'.$uri.'") { set $wpctl_skip 1; } # wpctl private')!==false);
         }
-        return commit_site($c,$s,$b['snapshot']['text'],$b['code']??null);
+        return commit_site($c,$s,restored_asset_config($b['snapshot']['text']),$b['code']??null);
     }
     $state=unseal(get_transient($edit));
     ensure($state && $state['binding']===binding($c) && $state['snapshot']['rev']===$s['rev']);
