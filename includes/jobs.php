@@ -121,6 +121,8 @@ function tick($immediate=false) {
         return;
     }
     try {
+        if (get_option('wpctl_speed_pause')) return;
+        update_option('wpctl_last_tick',time(),false);
         schedule(time()+180);
         $runner=$immediate || wp_doing_cron();
         $worker=background_active() && ($runner || (defined('WP_CLI') && WP_CLI));
@@ -128,11 +130,18 @@ function tick($immediate=false) {
         if ($worker && $runner && !repair_apache()) { schedule(time()+60); return; }
         $server=generation_active() && !$worker?" AND phase != 'warm'":'';
         $order=refresh_active()?"priority DESC,due,id":"(phase='warm'),priority DESC,due,id";
-        $live=refresh_active() && ($runner || $worker);
+        $order="(priority>=1000) DESC,".speed_order('id').$order;
+        $live=refresh_active() && ($runner || $worker || (defined('WP_CLI') && WP_CLI && speed_can_batch()));
         $jobs=$live ? [] : $wpdb->get_results($wpdb->prepare("SELECT * FROM $table WHERE due <= %d $server AND attempts < 5 ORDER BY $order LIMIT 10",time()));
-        $remaining=10;
+        $connection=saved_connection();
+        $parallel=$live && speed_can_batch() && !empty($connection['public_pages']) && ($connection['domain']??'')===site_domain();
+        $remaining=$parallel?60:10;
         // 同じワーカー内で無効化を先に済ませ、残り時間で即時生成する。
         while ($jobs || ($live && $remaining-- > 0)) {
+            if (microtime(true)>=$deadline) break;
+            $capacity=speed_capacity();
+            if (!$capacity) break;
+            if ($parallel && speed_can_batch() && !$jobs && speed_jobs($table,$order,$capacity)) continue;
             // 生成中に届いた編集を次の関連URLより先に処理する。
             $j=$jobs ? array_shift($jobs) : $wpdb->get_row($wpdb->prepare(
                 "SELECT * FROM $table WHERE due <= %d $server AND attempts < 5 ORDER BY $order LIMIT 1",time()));
@@ -146,15 +155,20 @@ function tick($immediate=false) {
                 $wpdb->delete($table,$where);
                 continue;
             }
+            $crawl=crawl_state();
+            $started=microtime(true);
+            $sample=speed_current()['rate'] && in_array($j->phase,['warm','purge'],true);
+            $verified=false;
             try {
                 if (refresh_active() && in_array(rawurldecode($j->path),get_option('wpctl_blocked_paths',[]),true)) {
                     record_job($j,'公開停止により共有対象外');
                     $wpdb->delete($table,$where);
                     continue;
                 }
+                if ($sample) speed_count('starts',1);
                 if ($j->phase === 'warm') {
                     if (can_warm($j->path,config())) {
-                        if (refresh_active()) record_job($j,refresh_html($j->path));
+                        if (refresh_active()) { record_job($j,refresh_html($j->path)); $verified=true; }
                         elseif ($worker) record_job($j,background_warm($j->path));
                         else {
                             warm($j->path);
@@ -164,6 +178,7 @@ function tick($immediate=false) {
                 } else {
                     if (refresh_active() && $j->phase==='purge') {
                         record_job($j,refresh_html($j->path));
+                        $verified=true;
                     } else record_job($j,invalidate($j->path));
                     if ($j->phase !== 'purge') {
                         $changed=$wpdb->update($table,['phase'=>'warm','due'=>time()+($j->phase === 'later' ? 300 : 0),'attempts'=>0],$where);
@@ -176,8 +191,10 @@ function tick($immediate=false) {
                         continue;
                     }
                 }
-                $wpdb->delete($table,$where);
+                if ($wpdb->delete($table,$where)===1 && $verified) speed_merge($j,$crawl);
+                if ($sample) speed_sample(false,microtime(true)-$started,(int)$verified);
             } catch (\Throwable $e) {
+                if ($sample) speed_sample(true,microtime(true)-$started,0);
                 if ($j->attempts >= 4 && $wpdb->get_var($wpdb->prepare(
                     "SELECT 1 FROM $table WHERE id=%s AND generation=%s",$j->id,$j->generation))) flag_failure($j);
                 record_job($j,$j->attempts >= 4 ? '失敗' : '再試行待ち');
@@ -196,6 +213,7 @@ function tick($immediate=false) {
         }
         if ($runner || $worker || (defined('WP_CLI') && WP_CLI)) crawl_tick($deadline);
         elseif ((crawl_state()['state']??'')==='running') schedule(time()+2);
+        if (!$due && (crawl_state()['state']??'')!=='running') delete_option('wpctl_boost');
     } finally {
         $wpdb->get_var($wpdb->prepare('SELECT RELEASE_LOCK(%s)',$lock));
     }
