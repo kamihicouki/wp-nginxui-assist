@@ -57,6 +57,9 @@ document.querySelectorAll('.wpctl .wc-rule').forEach(rule => {
       panel.querySelectorAll('[data-counter]').forEach(el => {
         el.textContent = result.data[el.dataset.counter] ?? '―';
       });
+      panel.removeAttribute('title');
+    } catch {
+      panel.title = '最新の進捗を取得できません。次回自動で再試行します。';
     } finally {
       window.setTimeout(poll, 10000);
     }

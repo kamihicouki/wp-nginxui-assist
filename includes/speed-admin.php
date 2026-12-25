@@ -152,7 +152,7 @@ function speed_panel() {
     speed_failures();
     $state=crawl_state();
     if (isset($state['run'])) speed_failures($state['run']);
-    if (!generation_active()) {
+    if (!generation_active() && home_url()==='https://'.site_domain()) {
         speed_form('probe');
         echo '<label>キャッシュ診断 <input name="path" required placeholder="/"></label> ';
         button('圧縮あり・なしを確認');

@@ -98,8 +98,7 @@ function speed_flow($path,$mode,$redirect=true) {
         if (($r['code']??0)===301 && $redirect) {
             $to=speed_target($r['location'],$path);
             if (!$to) return ['error'=>'301 転送先を確認してください'];
-            $next=yield from speed_flow($to,'force',false);
-            return $next+['redirect'=>$to];
+            return ['redirect'=>$to];
         }
         for ($step=0;$step<=1;$step++) {
             if (isset($r['error'])) return $r;
@@ -121,12 +120,10 @@ function speed_flow($path,$mode,$redirect=true) {
     return ['result'=>$generated?'generated':'hit'];
 }
 
-function speed_wave($rows,$mode) {
-    $start=microtime(true);
-    speed_count('starts',count($rows));
+function speed_execute($rows,$mode,$redirect) {
     $flows=$results=[];
     foreach ($rows as $i=>$row) {
-        $flows[$i]=speed_flow($row->path,$mode);
+        $flows[$i]=speed_flow($row->path,$mode,$redirect);
     }
     while ($flows) {
         $requests=[];
@@ -144,6 +141,27 @@ function speed_wave($rows,$mode) {
             try { $flows[$i]->send($answers[$i]??['error'=>'通信エラー']); }
             catch (\Throwable $e) { $results[$i]=['error'=>'生成エラー']; unset($flows[$i]); }
         }
+    }
+    return $results;
+}
+
+function speed_wave($rows,$mode) {
+    $start=microtime(true);
+    speed_count('starts',count($rows));
+    $results=speed_execute($rows,$mode,true);
+    // 元の組の処理を終えてから移転先をまとめる。複数の旧URLでチケットが競合しない。
+    $verified=$targets=[];
+    foreach ($results as $i=>$answer) {
+        if ($mode==='force' && ($answer['result']??'')==='generated') $verified[$rows[$i]->path]=$answer;
+        if (isset($answer['redirect'])) {
+            $target=$answer['redirect'];
+            $targets[$target]=(object)['path'=>$target];
+        }
+    }
+    $targets=array_diff_key($targets,$verified);
+    if ($targets) $verified+=speed_execute($targets,'force',false);
+    foreach ($results as $i=>$answer) {
+        if (isset($answer['redirect'])) $results[$i]=$verified[$answer['redirect']]+$answer;
     }
     $ok=count(array_filter($results,function($r){return in_array($r['result']??'',['generated','hit'],true);}));
     speed_sample(count(array_column($results,'error'))>0,microtime(true)-$start,$ok);
