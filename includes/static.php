@@ -20,7 +20,22 @@ function public_install_path() {
     ensure(preg_match('~^(?:/[a-zA-Z0-9_-]+)*$~D',$prefix));
     return $prefix;
 }
-function public_asset_gate($base,$body) {
+function asset_freshness($text) {
+    return strpos($text,'# wpctl freshness swr')!==false?'swr':'strict';
+}
+
+// HTML や他の location の更新方式は変更しない。
+function check_asset_background($server,$body,$indent) {
+    foreach (['background_update'=>'on','use_stale'=>'updating'] as $key=>$value) {
+        $pattern='/^'.preg_quote($indent,'/').'proxy_cache_'.$key.'\h+([^;]+);/m';
+        if (!preg_match('/^\h*proxy_cache_'.$key.'\h+([^;]+);/m',$body,$m)) {
+            ensure(preg_match($pattern,$server,$m));
+        }
+        ensure(trim($m[1])===$value);
+    }
+}
+
+function public_asset_gate($base,$body,$fallback=false) {
     ensure(preg_match('~^\s*proxy_pass\s+(https?://[a-zA-Z0-9_.:-]+/?);~m',$body,$m));
     ensure(!preg_match('/^\s*auth_request\s/m',$base) && !preg_match('/^\s*proxy_cache_key\s/m',$body));
     ensure(strpos($base,'/__wpctl_asset')===false);
@@ -40,6 +55,25 @@ location = /__wpctl_asset {
 }
 # wpctl auth end
 NGINX;
+    if ($fallback) {
+        ensure(strpos($base,'/__wpctl_origin')===false);
+        // auth_request の子リクエストは親と変数を共有する。失敗時は読み書きの両方を止める。
+        $guard=<<<'NGINX'
+    proxy_intercept_errors on;
+    if ($wpctl_static = 1) {
+        error_page 404 429 500 502 503 504 = /__wpctl_origin;
+    }
+NGINX;
+        $origin=<<<'NGINX'
+location = /__wpctl_origin {
+    internal;
+    set $wpctl_skip 1;
+    return 204;
+}
+NGINX;
+        $gate=str_replace('    proxy_cache off;', $guard."\n    proxy_cache off;",$gate);
+        $gate=str_replace('# wpctl auth end',$origin."\n# wpctl auth end",$gate);
+    }
     return explode("\n",str_replace('UPSTREAM',rtrim($m[1],'/').public_install_path(),$gate));
 }
 

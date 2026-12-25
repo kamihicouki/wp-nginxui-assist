@@ -8,6 +8,13 @@ foreach (['',"    proxy_set_header Host \$host;\n"] as $headers) {
     $base=$headers."    location / {\n        proxy_pass http://127.0.0.1:8443;\n    }\n";
     if (isset($argv[1])) {
         $fast=['refresh'=>'on','browser'=>'fingerprint']+$d;
+        if ($argv[1]==='swr') {
+            $fast['freshness']='swr';
+            $base=$headers."    proxy_cache_background_update on;\n    proxy_cache_use_stale updating;\n".substr($base,strlen($headers));
+            $strict=WPCTL\candidate($base,['freshness'=>'strict']+$fast);
+            $base=WPCTL\candidate($strict,['cache'=>'keep']+$fast);
+            if (WPCTL\candidate($base,['cache'=>'keep','freshness'=>'strict']+$fast)!==$strict) throw new Exception('switch');
+        }
         $new=WPCTL\candidate($base,$fast);
         if (WPCTL\candidate($new,['cache'=>'keep']+$fast)!==$new) throw new Exception('refresh repeat');
         if ($headers) {echo $new;exit;}
