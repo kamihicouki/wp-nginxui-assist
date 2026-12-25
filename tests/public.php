@@ -11,6 +11,17 @@ foreach (['',"    proxy_set_header Host \$host;\n"] as $headers) {
         if ($argv[1]==='swr') {
             $fast['freshness']='swr';
             $base=$headers."    proxy_cache_background_update on;\n    proxy_cache_use_stale updating;\n".substr($base,strlen($headers));
+            $after="    proxy_cache_background_update on;\n    proxy_cache_use_stale updating;\n";
+            $loc="    location / {\n        proxy_pass http://127.0.0.1:8443;\n    }\n";
+            $server="server {\n".$loc.$after."}\n";
+            $test=WPCTL\candidate($server,$fast);
+            if (WPCTL\restored_asset_config($test)===$test) throw new Exception('restore reused stale key');
+            foreach (["server {\n    location /other {\n".$after."    }\n".$loc."}\n",
+                      "server {\n".$loc."}\nserver {\n".$after."}\n",
+                      str_replace('proxy_pass','proxy_cache_background_update off; proxy_pass',$server)] as $bad) {
+                try { WPCTL\candidate($bad,$fast); throw new Exception('wrong scope'); }
+                catch (InvalidArgumentException $expected) {}
+            }
             $strict=WPCTL\candidate($base,['freshness'=>'strict']+$fast);
             $base=WPCTL\candidate($strict,['cache'=>'keep']+$fast);
             if (WPCTL\candidate($base,['cache'=>'keep','freshness'=>'strict']+$fast)!==$strict) throw new Exception('switch');

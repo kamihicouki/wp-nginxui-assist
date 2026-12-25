@@ -271,7 +271,7 @@ CONF;
         $start=$servers[0]?end($servers[0])[1]:0;
         $prefix=substr($before,$start);
         if ($swr) {
-            check_asset_background($prefix,$body,$loc[0][1][0]);
+            check_asset_background(asset_server_directives($base,$loc[0][0][1]),$body);
             $lines[]='# wpctl freshness swr';
             $lines[]='set $wpctl_variant "";';
         }
@@ -381,6 +381,11 @@ function probe() {
     return $code;
 }
 function write_site($c,$s,$text) {
+    // サイト側の検証付き書き込みが失敗しても直接 API には戻さない。
+    if (defined('WPCTL_SITE_WRITER')) {
+        ensure(is_callable(WPCTL_SITE_WRITER) && call_user_func(WPCTL_SITE_WRITER,$s,$text)===true);
+        return;
+    }
     api($c,'sites/'.rawurlencode($s['name']),['content'=>$text,'overwrite'=>true,'post_action'=>'reload_nginx']+$s['meta']);
 }
 function commit_site($c,$old,$text,$recoveryCode=null) {
@@ -427,7 +432,7 @@ function commit_site($c,$old,$text,$recoveryCode=null) {
                 return '反映されませんでした。旧設定を確認しました。権限と構文を確認してください。';
             }
             ensure($current['text']===$text && $current['meta']===$old['meta']);
-            write_site($c,$old,$old['text']);
+            write_site($c,$current,$old['text']);
             ensure(snapshot($c)['rev']===$old['rev'] && probe()===$code);
             delete_option('wpctl_pending_backup');
             return '異常を検出し、直前の設定とサイト応答を復元しました。';
@@ -459,7 +464,7 @@ function direct_action($op,$d) {
         foreach (get_option('wpctl_blocked_paths',[]) as $uri) {
             ensure(strpos($b['snapshot']['text'],'if ($uri = "'.$uri.'") { set $wpctl_skip 1; } # wpctl private')!==false);
         }
-        return commit_site($c,$s,$b['snapshot']['text'],$b['code']??null);
+        return commit_site($c,$s,restored_asset_config($b['snapshot']['text']),$b['code']??null);
     }
     $state=unseal(get_transient($edit));
     ensure($state && $state['binding']===binding($c) && $state['snapshot']['rev']===$s['rev']);

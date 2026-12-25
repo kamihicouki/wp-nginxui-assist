@@ -183,7 +183,7 @@ http {{
                     block,config=config.split('}\n',1)
                     mapping+=block+'}\n'
             gate = plugin / 'public-revision.php'
-            gate.write_text(gate.read_text().replace('<?php','<?php file_put_contents(__DIR__."/calls","x",FILE_APPEND);',1))
+            gate.write_text(gate.read_text().replace('<?php','<?php file_put_contents(__DIR__."/calls","x",FILE_APPEND); if(is_file(__DIR__."/fault")){http_response_code((int)file_get_contents(__DIR__."/fault"));exit;}',1))
             (root / 'router.php').write_text('''<?php
 if ($_SERVER['REQUEST_URI']==='/wp-content/themes/test/slow.css') {
     header('X-Accel-Expires: 1');
@@ -213,11 +213,13 @@ http {{
     {mapping}
     server {{
         listen 127.0.0.1:{proxy};
+        {"" if swr else "error_page 403 =200 /forbidden;"}
+        location = /forbidden {{ return 200 'denied'; }}
         {config.replace('127.0.0.1:8443', f'127.0.0.1:{origin}')}
     }}
 }}
 """)
-            for number, cmd in [(origin, ['php','-S', f'127.0.0.1:{origin}', 'router.php']),
+            for number, cmd in [(origin, ['php','-d','opcache.enable_cli=0','-S', f'127.0.0.1:{origin}', 'router.php']),
                                 (proxy, [os.environ['TEST_NGINX'],'-p',str(root)+'/', '-c','nginx.conf','-e','stderr'])]:
                 proc = stack.enter_context(subprocess.Popen(cmd, cwd=root, stderr=subprocess.DEVNULL))
                 stack.callback(proc.terminate)
@@ -249,10 +251,14 @@ http {{
                 from concurrent.futures import ThreadPoolExecutor
                 self.assertEqual(get('news/'),('HIT', b'first'))
                 self.assertFalse((plugin / 'calls').exists())
-                with self.assertRaises(HTTPError) as denied:
-                    get('news/', **{'X-WPCTL-Rebuild':'f'*64})
-                self.assertEqual(denied.exception.code,403)
-                denied.exception.close()
+                if swr:
+                    with self.assertRaises(HTTPError) as denied:
+                        get('news/', **{'X-WPCTL-Rebuild':'f'*64})
+                    self.assertEqual(denied.exception.code,403)
+                    denied.exception.close()
+                else:
+                    # Only the outer 403 may use the site's custom page.
+                    self.assertEqual(get('news/', **{'X-WPCTL-Rebuild':'f'*64})[1], b'denied')
                 tickets=cache/'tickets'
                 tickets.mkdir()
                 nonce='a'*64
@@ -290,7 +296,7 @@ http {{
                     with urlopen(f'http://127.0.0.1:{proxy}/{loc}') as r:
                         self.assertEqual(len(r.headers.get_all('Cache-Control')),1)
                         self.assertIn(policy,r.headers.get('Cache-Control',''))
-            original = gate.read_text()
+            fault = plugin / 'fault'
             path = 'wp-content/themes/test/failure.css?ver=1'
             file = root / path.split('?')[0]
             file.parent.mkdir(parents=True, exist_ok=True)
@@ -298,15 +304,15 @@ http {{
             self.assertEqual(get(path), ('MISS', b'old'))
             file.write_bytes(b'new')
             for code in [404, 429, 500, 502, 503, 504]:
-                gate.write_text(f'<?php http_response_code({code});')
-                self.assertEqual(get(path), ('HIT', b'old') if swr else ('BYPASS', b'new'))
+                fault.write_text(str(code))
+                self.assertEqual(get(path), ('HIT', b'old') if swr else ('BYPASS', b'new'), code)
                 if refresh:
                     with self.assertRaises(HTTPError) as failed:
                         get('news/', **{'X-WPCTL-Rebuild':'f'*64})
                     self.assertEqual(failed.exception.code, 500)
                     failed.exception.close()
             if swr:
-                gate.write_text('<?php touch(__DIR__."/unexpected");http_response_code(500);')
+                (plugin/'calls').unlink()
                 self.assertEqual(get(path+'2'), ('MISS', b'new'))
                 self.assertEqual(get(path), ('HIT', b'old'))
                 self.assertEqual(get(path, Authorization='Bearer test'), ('BYPASS', b'new'))
@@ -326,9 +332,9 @@ http {{
                 self.assertEqual(get(slow), ('UPDATING', b'old'))
                 time.sleep(1.3)
                 self.assertEqual(get(slow), ('HIT', b'new'))
-                self.assertFalse((plugin/'unexpected').exists())
+                self.assertFalse((plugin/'calls').exists())
                 print(f'STALE in {elapsed*1000:.1f} ms (origin 1200 ms)')
-            gate.write_text(original)
+            fault.unlink()
             if not swr:
                 self.assertEqual(get(path), ('MISS', b'new'))
             for ext in ([] if swr else ['png','css','js']):

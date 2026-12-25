@@ -24,15 +24,46 @@ function asset_freshness($text) {
     return strpos($text,'# wpctl freshness swr')!==false?'swr':'strict';
 }
 
-// HTML や他の location の更新方式は変更しない。
-function check_asset_background($server,$body,$indent) {
+// 引用符、エスケープ、コメントを除き、対象 location と同じ親の直下だけを読む。
+function asset_server_directives($text,$offset) {
+    $stack=[''];
+    $scope=null;
+    $depth=0;
+    for ($i=0,$n=strlen($text);$i<$n;$i++) {
+        if ($i===$offset) $scope=$depth;
+        $c=$text[$i];
+        if ($c==='#') {
+            $i+=strcspn($text,"\n",$i)-1;
+        } elseif ($c==='"' || $c==="'") {
+            while (++$i<$n && $text[$i]!==$c) if ($text[$i]==='\\') $i++;
+            ensure($i<$n);
+            $stack[$depth].='?';
+        } elseif ($c==='\\') {
+            $i++;
+            $stack[$depth].='?';
+        } elseif ($c==='{') {
+            $stack[++$depth]='';
+        } elseif ($c==='}') {
+            if ($depth===$scope) return $stack[$depth];
+            ensure($depth>0);
+            $stack[--$depth].=";\n";
+        } else $stack[$depth].=$c;
+    }
+    ensure($scope===0 && $depth===0);
+    return $stack[0];
+}
+function check_asset_background($server,$body) {
     foreach (['background_update'=>'on','use_stale'=>'updating'] as $key=>$value) {
-        $pattern='/^'.preg_quote($indent,'/').'proxy_cache_'.$key.'\h+([^;]+);/m';
-        if (!preg_match('/^\h*proxy_cache_'.$key.'\h+([^;]+);/m',$body,$m)) {
-            ensure(preg_match($pattern,$server,$m));
-        }
+        $pattern='/(?:^|;)\s*proxy_cache_'.$key.'\s+([^;]+);/';
+        ensure(preg_match($pattern,$body,$m) || preg_match($pattern,$server,$m));
         ensure(trim($m[1])===$value);
     }
+}
+function restored_asset_config($text) {
+    if (asset_freshness($text)!=='swr') return $text;
+    $text=preg_replace('/set \$wpctl_variant swr-[a-f0-9]{16};/', 'set $wpctl_variant swr-'.bin2hex(random_bytes(8)).';',$text,-1,$count);
+    ensure($count===1);
+    return $text;
 }
 
 function public_asset_gate($base,$body,$fallback=false) {
@@ -60,13 +91,12 @@ NGINX;
         // auth_request の子リクエストは親と変数を共有する。失敗時は読み書きの両方を止める。
         $guard=<<<'NGINX'
     proxy_intercept_errors on;
-    if ($wpctl_static = 1) {
-        error_page 404 429 500 502 503 504 = /__wpctl_origin;
-    }
+    error_page 404 429 500 502 503 504 = /__wpctl_origin;
 NGINX;
         $origin=<<<'NGINX'
 location = /__wpctl_origin {
     internal;
+    if ($wpctl_static != 1) { return 500; }
     set $wpctl_skip 1;
     return 204;
 }
