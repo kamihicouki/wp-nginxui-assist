@@ -53,13 +53,13 @@ document.querySelectorAll('.wpctl .wc-rule').forEach(rule => {
       const body = new URLSearchParams({action: 'wpctl_progress', _ajax_nonce: panel.dataset.nonce});
       const response = await fetch(window.ajaxurl, {method: 'POST', body});
       const result = await response.json();
-      if (!result.success) return;
+      if (!response.ok || !result.success) throw new Error('progress');
       panel.querySelectorAll('[data-counter]').forEach(el => {
         el.textContent = result.data[el.dataset.counter] ?? '―';
       });
-      panel.removeAttribute('title');
+      panel.nextElementSibling.hidden = true;
     } catch {
-      panel.title = '最新の進捗を取得できません。次回自動で再試行します。';
+      panel.nextElementSibling.hidden = false;
     } finally {
       window.setTimeout(poll, 10000);
     }

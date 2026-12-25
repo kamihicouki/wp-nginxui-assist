@@ -155,16 +155,20 @@ function tick($immediate=false) {
                 $wpdb->delete($table,$where);
                 continue;
             }
+            $crawl=crawl_state();
+            $started=microtime(true);
+            $sample=speed_current()['rate'] && in_array($j->phase,['warm','purge'],true);
+            $verified=false;
             try {
                 if (refresh_active() && in_array(rawurldecode($j->path),get_option('wpctl_blocked_paths',[]),true)) {
                     record_job($j,'公開停止により共有対象外');
                     $wpdb->delete($table,$where);
                     continue;
                 }
-                if (speed_current()['rate'] && in_array($j->phase,['warm','purge'],true)) speed_count('starts',1);
+                if ($sample) speed_count('starts',1);
                 if ($j->phase === 'warm') {
                     if (can_warm($j->path,config())) {
-                        if (refresh_active()) record_job($j,refresh_html($j->path));
+                        if (refresh_active()) { record_job($j,refresh_html($j->path)); $verified=true; }
                         elseif ($worker) record_job($j,background_warm($j->path));
                         else {
                             warm($j->path);
@@ -174,6 +178,7 @@ function tick($immediate=false) {
                 } else {
                     if (refresh_active() && $j->phase==='purge') {
                         record_job($j,refresh_html($j->path));
+                        $verified=true;
                     } else record_job($j,invalidate($j->path));
                     if ($j->phase !== 'purge') {
                         $changed=$wpdb->update($table,['phase'=>'warm','due'=>time()+($j->phase === 'later' ? 300 : 0),'attempts'=>0],$where);
@@ -186,8 +191,10 @@ function tick($immediate=false) {
                         continue;
                     }
                 }
-                $wpdb->delete($table,$where);
+                if ($wpdb->delete($table,$where)===1 && $verified) speed_merge($j,$crawl);
+                if ($sample) speed_sample(false,microtime(true)-$started,(int)$verified);
             } catch (\Throwable $e) {
+                if ($sample) speed_sample(true,microtime(true)-$started,0);
                 if ($j->attempts >= 4 && $wpdb->get_var($wpdb->prepare(
                     "SELECT 1 FROM $table WHERE id=%s AND generation=%s",$j->id,$j->generation))) flag_failure($j);
                 record_job($j,$j->attempts >= 4 ? '失敗' : '再試行待ち');

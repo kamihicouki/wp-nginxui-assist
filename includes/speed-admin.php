@@ -10,7 +10,12 @@ function speed_deploy($id) {
     ensure(speed_allowed() && wp_is_uuid($id,4));
     $scope=speed_config()['deploy'];
     ensure($scope!=='off');
-    return crawl_control(['command'=>'start','scope'=>$scope,'mode'=>'force','request_id'=>$id]);
+    $state=crawl_control(['command'=>'start','scope'=>$scope,'mode'=>'force','request_id'=>$id]);
+    if ($state['state']==='running') {
+        schedule(time());
+        ensure(wp_next_scheduled('wpctl_tick'));
+    }
+    return $state;
 }
 
 add_action('wpctl_deployed',__NAMESPACE__.'\\speed_deploy');
@@ -25,12 +30,13 @@ if (defined('WP_CLI') && WP_CLI) {
     });
 }
 
-function speed_retry($id,$run) {
+function speed_retry($id,$run,$generation=null) {
     global $wpdb;
     ensure($id==='all' || preg_match('/^[a-f0-9]{64}$/D',$id));
     $table=$wpdb->prefix.'wpctl_jobs';
     if (!$run) {
-        $where=$id==='all'?'':$wpdb->prepare(' AND id=%s',$id);
+        if ($id!=='all') ensure(is_string($generation) && wp_is_uuid($generation,4));
+        $where=$id==='all'?'':$wpdb->prepare(' AND id=%s AND generation=%s',$id,$generation);
         ensure($wpdb->query("UPDATE $table SET attempts=0,due=UNIX_TIMESTAMP() WHERE attempts>=5$where"));
     } else {
         $lock='wpctl_'.md5(DB_NAME.$table);
@@ -42,11 +48,15 @@ function speed_retry($id,$run) {
                 $s=crawl_state();
                 ensure(($s['run']??'')===$run && in_array($s['state'],['running','done'],true));
                 $where=$id==='all'?'':$wpdb->prepare(' AND digest=%s',$id);
-                ensure($wpdb->query($wpdb->prepare("UPDATE ".crawl_table()." SET result='waiting',attempts=0,due=0 WHERE run=%s AND result='failed'".$where,$run)));
                 $key='wpctl_scan_'.$run;
                 $scan=get_option($key,[]);
                 unset($scan['finished'],$scan['errors'],$scan['after']);
+                // 中断時にも失敗行が残り、同じ操作を再試行できる順序で巡回を開く。
                 update_option($key,$scan,false);
+                ensure(get_option($key,[])===$scan);
+                schedule(time());
+                ensure(wp_next_scheduled('wpctl_tick'));
+                ensure($wpdb->query($wpdb->prepare("UPDATE ".crawl_table()." SET result='waiting',attempts=0,due=0 WHERE run=%s AND result='failed'".$where,$run)));
             } finally { $wpdb->get_var($wpdb->prepare('SELECT RELEASE_LOCK(%s)',$ctl)); }
         } finally { $wpdb->get_var($wpdb->prepare('SELECT RELEASE_LOCK(%s)',$lock)); }
     }
@@ -81,7 +91,10 @@ add_action('admin_post_wpctl_speed',function(){
             case 'resume': delete_option('wpctl_speed_pause'); schedule(time()); break;
             case 'boost': update_option('wpctl_boost',time()+HOUR_IN_SECONDS,false); schedule(time()); break;
             case 'normal': delete_option('wpctl_boost'); break;
-            case 'retry': speed_retry($in['digest'],$in['run']??''); break;
+            case 'retry':
+                $parts=explode(':',$in['digest'],2);
+                speed_retry($parts[0],$in['run']??'',$parts[1]??null);
+                break;
             case 'probe': $msg=speed_diagnose($in['path']); break;
             default: ensure(false);
         }
@@ -113,7 +126,7 @@ function speed_failures($run='') {
     echo '<input type="hidden" name="run" value="'.esc_attr($run).'"><button class="button" name="digest" value="all">失敗した全件を再試行</button>';
     foreach ($rows as $row) {
         $reason=$run?get_option('wpctl_crawl_reasons',[])[$run][$row->id]??'再試行上限':($results[$row->generation]['status']??'再試行上限');
-        echo '<p><button class="button" name="digest" value="'.esc_attr($row->id).'">再試行</button> '.esc_html($row->path.' ／ '.$reason).'</p>';
+        echo '<p><button class="button" name="digest" value="'.esc_attr($row->id.($run?'':':'.$row->generation)).'">再試行</button> '.esc_html($row->path.' ／ '.$reason).'</p>';
     }
     echo '</form></details>';
 }
@@ -128,7 +141,7 @@ function speed_panel() {
     echo '<h3>生成速度と進捗 ／ '.($pause?'一時停止中':($boost?'集中生成中':'通常運転')).'</h3>';
     echo '<div class="wc-stats" id="wpctl-progress" data-nonce="'.esc_attr(wp_create_nonce('wpctl_progress')).'">';
     foreach (speed_progress() as $key=>$value) echo '<div>'.esc_html($key).'<br><strong data-counter="'.esc_attr($key).'">'.esc_html($value).'</strong></div>';
-    echo '</div><p>通常予約と巡回には同じURLが含まれます。推定時間は直近の速度に基づく目安です。</p>';
+    echo '</div><p role="status" hidden>進捗を取得できません。次回自動で再試行します。</p><p>通常予約と巡回には同じURLが含まれます。推定時間は直近の速度に基づく目安です。</p>';
     foreach ([$pause?'resume':'pause'=>$pause?'再開':'一時停止',$boost?'normal':'boost'=>$boost?'集中生成を終了':'集中生成（最大1時間）'] as $op=>$label) {
         speed_form($op);button($label);
     }

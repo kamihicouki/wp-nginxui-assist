@@ -26,6 +26,7 @@ foreach ([['parallel'=>7],['priority'=>'//foreign'],['rate'=>0]] as $bad) {
     try { WPCTL\speed_settings($bad); throw new RuntimeException('invalid settings accepted'); }
     catch (InvalidArgumentException $e) {}
 }
+$s['night']='legacy';
 update_option('wpctl_speed',$s,false);
 update_option('wpctl_speed_pause',1,false);
 speed_assert(!WPCTL\speed_capacity(),'pause');
@@ -59,14 +60,19 @@ speed_assert(strpos(WPCTL\speed_diagnose('/new/'),'identity 200 HIT')!==false,'p
 add_filter('wpctl_page_views',function(){return ['/new/'=>100];});
 $id=wp_generate_uuid4();
 $run=WPCTL\speed_deploy($id)['run'];
-speed_assert(WPCTL\speed_deploy($id)['run']===$run,'deploy idempotent');
+wp_clear_scheduled_hook('wpctl_tick');
+speed_assert(WPCTL\speed_deploy($id)['run']===$run && wp_next_scheduled('wpctl_tick'),'deploy idempotent');
 foreach (['/new/','/race/','/fail/'] as $path) WPCTL\enqueue([$path=>['action'=>'now','priority'=>50]]);
 WPCTL\speed_jobs($table,'due,id',3);
 speed_assert($wpdb->get_var("SELECT COUNT(*) FROM $table WHERE path='/race/' AND priority=100")==1,'preserve newer generation');
 speed_assert($wpdb->get_var("SELECT attempts FROM $table WHERE path='/fail/'")==1,'retain failed job');
 speed_assert(WPCTL\crawl_status()['counts']['generated']===1,'dedup crawl');
 $wpdb->query("UPDATE $table SET attempts=5 WHERE path='/fail/'");
-WPCTL\speed_retry(hash('sha256','/fail/'),'');
+try {
+    WPCTL\speed_retry(hash('sha256','/fail/'),'',wp_generate_uuid4());
+    throw new RuntimeException('stale retry');
+} catch (InvalidArgumentException $e) {}
+WPCTL\speed_retry(hash('sha256','/fail/'),'',$wpdb->get_var("SELECT generation FROM $table WHERE path='/fail/'"));
 speed_assert($wpdb->get_var("SELECT attempts FROM $table WHERE path='/fail/'")==='0','retry only selected');
 ob_start();WPCTL\speed_panel();$html=ob_get_clean();
 speed_assert(strpos($html,'wpctl-progress')!==false,'admin');
@@ -103,3 +109,14 @@ WPCTL\speed_watch();
 speed_assert(!get_option('wpctl_stuck'),'alert recovery');
 wp_set_current_user(0);
 speed_assert(!WPCTL\speed_allowed(),'anonymous denied');
+$flow=WPCTL\speed_flow('/expired/','missing');
+$flow->current();
+$flow->send(['code'=>200,'cache'=>'EXPIRED']);
+$flow->send(['code'=>200,'cache'=>'MISS']);
+speed_assert(isset($flow->getReturn()['error']),'EXPIRED then MISS is not excluded');
+add_filter('http_request_args','__return_empty_array');
+speed_assert(!WPCTL\speed_multi_available(),'respect HTTP policy');
+remove_filter('http_request_args','__return_empty_array');
+wp_clear_scheduled_hook('wpctl_speed_watch');
+WPCTL\speed_watch_setup();
+speed_assert(wp_next_scheduled('wpctl_speed_watch')>0,'restore watchdog');

@@ -26,9 +26,17 @@ function speed_response($r) {
 }
 
 // URLごとに送信順を保ち、異なるURLの通信だけを同時に実行する。
+function speed_multi_available() {
+    if (!function_exists('curl_multi_init') || defined('WP_PROXY_HOST')) return false;
+    // サイト固有のHTTPポリシーを維持するため、通信を変更するフックがある場合はWPに委ねる。
+    foreach (['http_request_args','http_api_curl','https_ssl_verify','https_local_ssl_verify','http_request_timeout'] as $hook)
+        if (has_filter($hook)) return false;
+    return true;
+}
+
 function speed_http($requests) {
     $out=[];
-    if (count($requests)===1 || !function_exists('curl_multi_init') || defined('WP_PROXY_HOST')) {
+    if (count($requests)===1 || !speed_multi_available()) {
         foreach ($requests as $k=>[$url,$headers]) {
             $out[$k]=speed_response(wp_safe_remote_get($url,['headers'=>$headers,'cookies'=>[],
                 'redirection'=>0,'timeout'=>warm_timeout(config()),'decompress'=>false,'limit_response_size'=>8388608]));
@@ -100,6 +108,7 @@ function speed_flow($path,$mode,$redirect=true) {
             if (!$to) return ['error'=>'301 転送先を確認してください'];
             return ['redirect'=>$to];
         }
+        $first=$r['cache']??'';
         for ($step=0;$step<=1;$step++) {
             if (isset($r['error'])) return $r;
             if ($r['code']!==200) return ['error'=>'HTTP '.(int)$r['code']];
@@ -110,7 +119,7 @@ function speed_flow($path,$mode,$redirect=true) {
             } else {
                 if ($r['cache']==='HIT') break;
                 if (in_array($r['cache'],['STALE','UPDATING'],true)) return ['result'=>'refresh'];
-                if ($r['cache']==='BYPASS' || ($step && $r['cache']==='MISS')) return ['result'=>'excluded'];
+                if ($r['cache']==='BYPASS' || ($step && $first==='MISS' && $r['cache']==='MISS')) return ['result'=>'excluded'];
                 if ($step || !in_array($r['cache'],['EXPIRED','MISS'],true)) return ['error'=>'HITの不一致'];
                 $generated=true;
             }

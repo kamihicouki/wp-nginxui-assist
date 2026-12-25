@@ -56,7 +56,7 @@ function speed_current() {
     $h=get_option('wpctl_health',[]);
     $p=speed_profile(speed_config(),(int)wp_date('G'),get_option('wpctl_boost',0)>time(),$h);
     $p['wait']=$p['rate']?max(0,($h['until']??0)-time()):0;
-    if (generation_active() || !refresh_active() || !config()['warm'] || defined('WP_PROXY_HOST') || home_url()!=='https://'.site_domain() || !function_exists('curl_multi_init')) $p['width']=1;
+    if (generation_active() || !refresh_active() || !config()['warm'] || !speed_multi_available() || home_url()!=='https://'.site_domain()) $p['width']=1;
     return $p;
 }
 
@@ -96,10 +96,9 @@ function speed_can_batch() {
         && speed_current()['rate'] && home_url()==='https://'.site_domain();
 }
 
-function speed_merge($j) {
+function speed_merge($j,$s) {
     global $wpdb;
-    $s=crawl_state();
-    if (($s['state']??'')!=='running' || $s['site']!==home_url()) return;
+    if (!in_array($s['state']??'',['running','paused'],true) || $s['site']!==home_url()) return;
     $wpdb->query($wpdb->prepare("UPDATE ".crawl_table()." SET result='generated'
         WHERE run=%s AND digest=%s AND (result='waiting' OR result LIKE 'refresh%%')",$s['run'],$j->id));
 }
@@ -114,13 +113,14 @@ function speed_jobs($table,$order,$capacity) {
         $batch[]=$j;
     }
     if (!$batch) return false;
+    $crawl=crawl_state();
     foreach (speed_wave($batch,'force') as $i=>$answer) {
         $j=$batch[$i];
         $where=['id'=>$j->id,'generation'=>$j->generation];
         if (($answer['result']??'')==='generated') {
             if ($wpdb->delete($table,$where)===1) {
                 record_job($j,isset($answer['redirect'])?'301 移転先確認済み ／ BYPASS → HIT ／ BYPASS → HIT':'BYPASS → HIT ／ BYPASS → HIT');
-                speed_merge($j);
+                speed_merge($j,$crawl);
             }
         } else {
             $n=$j->attempts+1;
@@ -172,3 +172,9 @@ add_filter('cron_schedules',function($s){
     $s['wpctl_five_minutes']=['interval'=>300,'display'=>'キャッシュ監視（5分）'];
     return $s;
 });
+
+function speed_watch_setup() {
+    if (speed_config()['alerts'] && !wp_next_scheduled('wpctl_speed_watch'))
+        wp_schedule_event(time()+300,'wpctl_five_minutes','wpctl_speed_watch');
+}
+register_activation_hook(dirname(__DIR__).'/wp-nginxui-assist.php',__NAMESPACE__.'\\speed_watch_setup');

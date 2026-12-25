@@ -300,8 +300,16 @@ function crawl_tick($deadline) {
                         $result=$answers[$index]['result']??null;
                         ensure($result);
                     } else {
-                        if (speed_current()['rate']) speed_count('starts',1);
-                        $result=crawl_visit($row->path,$s['mode']);
+                        $sample=speed_current()['rate'];
+                        $start=microtime(true);
+                        if ($sample) speed_count('starts',1);
+                        try {
+                            $result=crawl_visit($row->path,$s['mode']);
+                        } catch (\Throwable $e) {
+                            if ($sample) speed_sample(true,microtime(true)-$start,0);
+                            throw $e;
+                        }
+                        if ($sample) speed_sample(false,microtime(true)-$start,(int)in_array($result,['hit','generated'],true));
                     }
                     $round=$row->result==='waiting'?0:(int)substr($row->result,7);
                     if ($result==='refresh') {
