@@ -268,10 +268,13 @@ function crawl_tick($deadline) {
             wp_cache_delete('wpctl_crawl','options');
             if (get_option('wpctl_crawl')!==$s) return;
             if ($wpdb->get_var("SELECT 1 FROM {$wpdb->prefix}wpctl_jobs WHERE attempts<5 AND due<=UNIX_TIMESTAMP() LIMIT 1")) break;
-            $row=$wpdb->get_row($wpdb->prepare("SELECT * FROM $table WHERE run=%s AND $pending
-                AND due<=%d ORDER BY priority DESC,due,digest LIMIT 1",$run,time()));
+            $limit=speed_capacity();
+            if (!$limit) break;
+            $order=speed_order('digest');
+            $rows=$wpdb->get_results($wpdb->prepare("SELECT * FROM $table WHERE run=%s AND $pending
+                AND due<=%d ORDER BY $order priority DESC,due,digest LIMIT %d",$run,time(),$limit));
             ensure(!$wpdb->last_error);
-            if (!$row) {
+            if (!$rows) {
                 if (empty($scan['complete'])) break;
                 $due=$wpdb->get_var($wpdb->prepare("SELECT MIN(due) FROM $table WHERE run=%s AND $pending",$run));
                 ensure(!$wpdb->last_error);
@@ -280,32 +283,60 @@ function crawl_tick($deadline) {
                 update_option($key,$scan,false);
                 return;
             }
-            try {
-                $result=crawl_visit($row->path,$s['mode']);
-                $round=$row->result==='waiting'?0:(int)substr($row->result,7);
-                if ($result==='refresh') {
-                    // 更新待ちは通信障害と別に管理。無限巡回を防ぎ、次のURLへ譲る。
-                    $delays=[8,16,32,60,120,240];
-                    $change=isset($delays[$round])
-                        ? ['result'=>'refresh'.($round+1),'due'=>time()+$delays[$round]]
-                        : ['result'=>'failed'];
-                    $deferred++;
-                } else {
-                    $change=['result'=>$round && $result==='hit'?'generated':$result];
+            $parallel=speed_can_batch();
+            if ($parallel) {
+                $safe=$answers=[];
+                foreach ($rows as $index=>$row) {
+                    $post=url_to_postid(home_url($row->path));
+                    if ($post && (get_post_status($post)!=='publish' || !is_post_type_viewable(get_post_type($post)) || get_post_field('post_password',$post)!==''))
+                        $answers[$index]=['result'=>'excluded'];
+                    else $safe[$index]=$row;
                 }
-                if (!empty($scan['errors'])) {
-                    unset($scan['errors'],$scan['after']);
+                if ($safe) $answers+=speed_wave($safe,$s['mode']);
+            }
+            foreach ($rows as $index=>$row) {
+                try {
+                    if ($parallel) {
+                        $result=$answers[$index]['result']??null;
+                        ensure($result);
+                    } else {
+                        if (speed_current()['rate']) speed_count('starts',1);
+                        $result=crawl_visit($row->path,$s['mode']);
+                    }
+                    $round=$row->result==='waiting'?0:(int)substr($row->result,7);
+                    if ($result==='refresh') {
+                        // 更新待ちは通信障害と別に管理。無限巡回を防ぎ、次のURLへ譲る。
+                        $delays=[8,16,32,60,120,240];
+                        $change=isset($delays[$round])
+                            ? ['result'=>'refresh'.($round+1),'due'=>time()+$delays[$round]]
+                            : ['result'=>'failed'];
+                        $deferred++;
+                    } else {
+                        $change=['result'=>$round && $result==='hit'?'generated':$result];
+                    }
+                    if (!empty($scan['errors'])) {
+                        unset($scan['errors'],$scan['after']);
+                        update_option($key,$scan,false);
+                    }
+                } catch (\Throwable $error) {
+                    $n=(int)$row->attempts+1;
+                    $due=time()+30*(2**($n-1));
+                    $scan['errors']=($scan['errors']??0)+1;
+                    if ($scan['errors']>=3) $scan['after']=$due;
+                    $change=['attempts'=>$n,'due'=>$due,'result'=>$n>=4?'failed':$row->result];
                     update_option($key,$scan,false);
                 }
-            } catch (\Throwable $error) {
-                $n=(int)$row->attempts+1;
-                $due=time()+30*(2**($n-1));
-                $scan['errors']=($scan['errors']??0)+1;
-                if ($scan['errors']>=3) $scan['after']=$due;
-                $change=['attempts'=>$n,'due'=>$due,'result'=>$n>=4?'failed':$row->result];
-                update_option($key,$scan,false);
+                ensure(false!==$wpdb->update($table,$change,['run'=>$run,'digest'=>$row->digest]));
+                if (($change['result']??'')==='failed') {
+                    $reason=$parallel?($answers[$index]['error']??'更新待ち上限'):'巡回の再試行上限';
+                    $reasons=get_option('wpctl_crawl_reasons',[])[$run]??[];
+                    update_option('wpctl_crawl_reasons',[$run=>array_slice([$row->digest=>$reason]+$reasons,0,100,true)],false);
+                }
+                if (($change['result']??'')==='failed' && speed_config()['alerts']) {
+                    flag_failure((object)['generation'=>$row->digest,'path'=>$row->path,'phase'=>'crawl']);
+                }
             }
-            ensure(false!==$wpdb->update($table,$change,['run'=>$run,'digest'=>$row->digest]));
+            deliver_alerts();
             if ($deferred>=3 || ($scan['after']??0)>time()) break;
         }
         schedule(max(time()+($deferred?8:2),$scan['after']??0));

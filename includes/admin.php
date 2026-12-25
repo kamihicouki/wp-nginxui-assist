@@ -61,6 +61,7 @@ function screen() {
             form($id,'purge');
             echo '<label>パス <input type="text" name="path" required value="'.esc_attr(requested_path()).'"></label> <label><input type="checkbox" name="warm">削除後に再生成</label> ';
             button('このページを更新');
+            speed_panel();
             crawl_panel();
             crawl_views_panel();
             echo '<details><summary>一括再生成・再試行</summary>';

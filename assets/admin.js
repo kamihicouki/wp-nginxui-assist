@@ -43,3 +43,23 @@ document.querySelectorAll('.wpctl .wc-rule').forEach(rule => {
     form.elements.enabled.addEventListener('change', refresh);
     refresh();
 });
+
+(() => {
+  const panel = document.getElementById('wpctl-progress');
+  if (!panel) return;
+  async function poll() {
+    try {
+      if (document.hidden || !panel.getClientRects().length) return;
+      const body = new URLSearchParams({action: 'wpctl_progress', _ajax_nonce: panel.dataset.nonce});
+      const response = await fetch(window.ajaxurl, {method: 'POST', body});
+      const result = await response.json();
+      if (!result.success) return;
+      panel.querySelectorAll('[data-counter]').forEach(el => {
+        el.textContent = result.data[el.dataset.counter] ?? '―';
+      });
+    } finally {
+      window.setTimeout(poll, 10000);
+    }
+  }
+  window.setTimeout(poll, 10000);
+})();

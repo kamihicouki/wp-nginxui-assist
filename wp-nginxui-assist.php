@@ -2,7 +2,7 @@
 /**
  * Plugin Name: WP Nginx UI Assist
  * Description: Site-scoped Nginx UI controls and portable WordPress cache rules.
- * Version: 0.10.0
+ * Version: 0.11.0
  * Requires PHP: 7.4
  * Requires at least: 5.9
  * License: GPL-2.0-or-later
@@ -11,6 +11,9 @@
 namespace WPCTL;
 defined('ABSPATH') || exit;
 require_once __DIR__.'/includes/rules.php';
+require_once __DIR__.'/includes/speed.php';
+require_once __DIR__.'/includes/waves.php';
+require_once __DIR__.'/includes/speed-admin.php';
 require_once __DIR__.'/includes/jobs.php';
 require_once __DIR__.'/includes/crawl.php';
 require_once __DIR__.'/includes/connection.php';
@@ -41,4 +44,4 @@ add_action('admin_menu', __NAMESPACE__.'\\menu');
 add_action('admin_post_wpctl', __NAMESPACE__.'\\submit');
 add_action('wpctl_tick', __NAMESPACE__.'\\tick');
 add_action('init', __NAMESPACE__.'\\register_events', 99);
-register_deactivation_hook(__FILE__, function(){ wp_clear_scheduled_hook('wpctl_tick'); wp_clear_scheduled_hook('wpctl_batch'); });
+register_deactivation_hook(__FILE__, function(){ wp_clear_scheduled_hook('wpctl_tick'); wp_clear_scheduled_hook('wpctl_batch'); wp_clear_scheduled_hook('wpctl_speed_watch'); });

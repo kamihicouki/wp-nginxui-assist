@@ -56,12 +56,11 @@ function speed_current() {
     $h=get_option('wpctl_health',[]);
     $p=speed_profile(speed_config(),(int)wp_date('G'),get_option('wpctl_boost',0)>time(),$h);
     $p['wait']=$p['rate']?max(0,($h['until']??0)-time()):0;
-    if (background_active() || generation_active() || !refresh_active() || !function_exists('curl_multi_init')) $p['width']=1;
+    if (generation_active() || !refresh_active() || !config()['warm'] || defined('WP_PROXY_HOST') || home_url()!=='https://'.site_domain() || !function_exists('curl_multi_init')) $p['width']=1;
     return $p;
 }
 
 function speed_order($column) {
-    global $wpdb;
     $paths=speed_config()['priority'];
     if (!$paths) return '';
     $keys=array_map(function($p){return hash('sha256',$p);},$paths);
@@ -96,3 +95,80 @@ function speed_can_batch() {
     return refresh_active() && !generation_active() && !background_active() && config()['warm']
         && speed_current()['rate'] && home_url()==='https://'.site_domain();
 }
+
+function speed_merge($j) {
+    global $wpdb;
+    $s=crawl_state();
+    if (($s['state']??'')!=='running' || $s['site']!==home_url()) return;
+    $wpdb->query($wpdb->prepare("UPDATE ".crawl_table()." SET result='generated'
+        WHERE run=%s AND digest=%s AND (result='waiting' OR result LIKE 'refresh%%')",$s['run'],$j->id));
+}
+
+function speed_jobs($table,$order,$capacity) {
+    global $wpdb;
+    $rows=$wpdb->get_results($wpdb->prepare("SELECT * FROM $table WHERE due<=%d AND attempts<5 ORDER BY $order LIMIT %d",time(),$capacity));
+    $batch=[];
+    foreach ($rows as $j) {
+        if (!in_array($j->phase,['now','purge','warm'],true) || !crawl_safe($j->path) ||
+            ($j->owner?!user_can($j->owner,'wpctl_local_purge'):!config()['enabled'])) break;
+        $batch[]=$j;
+    }
+    if (!$batch) return false;
+    foreach (speed_wave($batch,'force') as $i=>$answer) {
+        $j=$batch[$i];
+        $where=['id'=>$j->id,'generation'=>$j->generation];
+        if (($answer['result']??'')==='generated') {
+            if ($wpdb->delete($table,$where)===1) {
+                record_job($j,isset($answer['redirect'])?'301 移転先確認済み ／ BYPASS → HIT ／ BYPASS → HIT':'BYPASS → HIT ／ BYPASS → HIT');
+                speed_merge($j);
+            }
+        } else {
+            $n=$j->attempts+1;
+            if ($wpdb->update($table,['attempts'=>$n,'due'=>time()+30*2**($n-1)],$where)) {
+                $reason=$answer['error']??'対象外';
+                record_job($j,($n>=5?'失敗':'再試行待ち').' ／ '.$reason);
+                if ($n>=5) flag_failure($j);
+            }
+        }
+    }
+    return true;
+}
+
+function speed_progress() {
+    global $wpdb;
+    $r=$wpdb->get_row("SELECT COUNT(*) total,SUM(attempts>=5) failed,SUM(attempts BETWEEN 1 AND 4) retry,
+        SUM(attempts<5 AND due>UNIX_TIMESTAMP()) future,MIN(IF(attempts<5,due,NULL)) oldest FROM {$wpdb->prefix}wpctl_jobs");
+    $c=crawl_status();
+    $waiting=(int)($c['counts']['waiting']??0);
+    $overlap=0;
+    if ($waiting) {
+        $overlap=(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM ".crawl_table()." c JOIN {$wpdb->prefix}wpctl_jobs j
+            ON j.id=c.digest WHERE c.run=%s AND j.attempts<5 AND (c.result='waiting' OR c.result LIKE 'refresh%%')",$c['run']));
+    }
+    $remaining=(int)$r->total-(int)$r->failed+$waiting-$overlap;
+    $per=count(speed_recent('completed'));
+    $p=speed_current();
+    return ['残りURL'=>$remaining,'重複'=>$overlap,'通常予約'=>(int)$r->total,'予約時刻前'=>(int)$r->future,'再試行'=>(int)$r->retry,
+        '巡回待ち'=>$waiting,'失敗'=>(int)$r->failed+($c['counts']['failed']??0),
+        '直近1分の確認'=>$per,'並列上限'=>$p['width'],'自動停止残り秒'=>$p['wait'],
+        '推定残り分'=>$per && !$r->future && !$p['wait'] && ($c['state']??'')!=='paused' && !get_option('wpctl_speed_pause')?ceil($remaining/$per):'―'];
+}
+
+function speed_watch() {
+    global $wpdb;
+    if (!speed_config()['alerts'] || get_option('wpctl_speed_pause')) return;
+    $old=$wpdb->get_var("SELECT MIN(due) FROM {$wpdb->prefix}wpctl_jobs WHERE attempts<5");
+    $s=crawl_state();
+    $stuck=($old && $old<time()-300) || (($s['state']??'')==='running' && get_option('wpctl_last_tick',0)<time()-300 && $s['started']<time()-300);
+    if (!$stuck) { delete_option('wpctl_stuck'); return; }
+    if (add_option('wpctl_stuck',time(),'','no')) {
+        flag_failure((object)['generation'=>'stalled','phase'=>'stalled','path'=>'/']);
+        deliver_alerts();
+    }
+}
+
+add_action('wpctl_speed_watch',__NAMESPACE__.'\\speed_watch');
+add_filter('cron_schedules',function($s){
+    $s['wpctl_five_minutes']=['interval'=>300,'display'=>'キャッシュ監視（5分）'];
+    return $s;
+});
