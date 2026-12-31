@@ -1,0 +1,88 @@
+<main>
+  <header>
+    <div><span class="brand">WP NGINX UI ASSIST</span><h1>セキュリティ診断</h1></div>
+    <div class="mode">ドライラン専用</div>
+  </header>
+  <p class="lede">ブラウザー内で比較します。設定・ログの取得、送信、保存、実際の反映は行いません。</p>
+  <div class="status">
+    <div>管理 API<strong>接続なし</strong></div>
+    <div>独立監視<strong>未接続</strong></div>
+    <div>正常確認済みの版<strong>未取得</strong></div>
+    <div>実環境への反映<strong class="denied">不可</strong></div>
+  </div>
+  <nav aria-label="診断メニュー">
+    <button data-tab="compare" aria-pressed="true">変更の診断</button>
+    <button data-tab="recovery" aria-pressed="false">復旧シミュレーション</button>
+    <button data-tab="signals" aria-pressed="false">通信の集計</button>
+  </nav>
+  <section id="compare">
+    <div class="section-head">
+      <h2>現行と候補を比較</h2>
+      <label>合成例を選択
+        <select id="sample">
+          <option value="normal">通常の変更</option>
+          <option value="lockout">管理者・フォームの遮断</option>
+          <option value="inherit">ヘッダーの継承消失</option>
+          <option value="boundary">別サイトを含む変更</option>
+          <option value="context">制限ゾーンの配置誤り</option>
+          <option value="custom">手入力</option>
+        </select>
+      </label>
+    </div>
+    <p>秘密・利用者情報を取り除いた単一サイトの抜粋だけを使用してください。例を選ぶと入力を置き換えます。</p>
+    <label>対象ホスト <input id="host" type="text" value="example.test" maxlength="253" autocomplete="off" spellcheck="false"></label>
+    <div class="editors">
+      <label>現行の設定<textarea id="current" maxlength="65536" rows="10" wrap="off" spellcheck="false" autocomplete="off"></textarea></label>
+      <label>変更候補<textarea id="candidate" maxlength="65536" rows="10" wrap="off" spellcheck="false" autocomplete="off"></textarea></label>
+    </div>
+    <div class="actions"><button class="primary" id="inspect">変更を診断</button><button id="clear">入力を消去</button></div>
+    <div id="result" role="status" aria-live="polite"></div>
+    <div id="review" hidden>
+      <div id="findings"></div>
+      <details><summary id="changes-title">差分</summary><ol id="changes"></ol></details>
+      <h3>反映前に必要な確認</h3>
+      <ul>
+        <li>対象と関連ファイルの版を再取得し、同じ Nginx・モジュールの隔離構成で全体を検査。</li>
+        <li>別回線から公開ページ、管理者の再ログイン、管理用 POST、フォーム、REST と連携先を確認。</li>
+        <li>他サイトとキャッシュへの影響、復元元の版、独立監視による期限切れ時の復帰を確認。</li>
+      </ul>
+      <button id="to-recovery">復旧の流れを見る</button>
+    </div>
+    <p class="foot">限定した静的検査です。実際の構文試験や到達確認は未実施です。未展開の include、正規表現、変数、別ファイルの継承は個別に確認してください。</p>
+  </section>
+  <section id="recovery" hidden>
+    <h2>仮適用から確定までの模擬記録</h2>
+    <p>正常確認済みの版（LKG）と独立した監視がある場合を仮定します。実際のタイマー、監査ログ、バックアップは作成しません。</p>
+    <div class="controls">
+      <label>想定する状況
+        <select id="outcome">
+          <option value="unmonitored">独立監視なし</option>
+          <option value="confirmed">管理者の確認成功</option>
+          <option value="timeout">確定期限の超過</option>
+          <option value="unreachable">管理画面に到達できない</option>
+          <option value="conflict">第三者による並行編集</option>
+        </select>
+      </label>
+      <label>確定期限（秒） <input type="number" id="ttl" value="120" min="30" max="900" required></label>
+    </div>
+    <button class="primary" id="simulate">模擬記録を作成</button>
+    <div id="simulation" role="status"></div><ol id="events"></ol>
+    <p class="foot">WP や管理 API が停止すると、この画面では復元できません。直接編集も同じ承認経路を通すか、別の管理経路で変更者と現在版を照合してください。</p>
+  </section>
+  <section id="signals" hidden>
+    <h2>集計値から変化を確認</h2>
+    <p>数値は合成例です。直前と現在の同じ長さの時間窓で比較します。個別 IP、URL、ログ原文は入力できません。</p>
+    <div class="controls" id="metrics">
+      <label>窓の長さ（秒）<input id="windowSeconds" type="number" min="10" max="3600" value="60" required></label>
+      <label>集計の遅れ（秒）<input id="lagSeconds" type="number" min="0" max="86400" value="0" required></label>
+      <label>直前の総件数<input id="baseline" type="number" min="0" max="1000000000" value="120" required></label>
+      <label>現在の総件数<input id="requests" type="number" min="0" max="1000000000" value="650" required></label>
+      <label>現在のログイン失敗件数<input id="loginFailures" type="number" min="0" max="1000000000" value="110" required></label>
+      <label>現在の 5xx 件数<input id="errors" type="number" min="0" max="1000000000" value="40" required></label>
+      <label>現在の送信元数（重複なし）<input id="clients" type="number" min="0" max="1000000000" value="190" required></label>
+    </div>
+    <button class="primary" id="analyze">変化を確認</button>
+    <div id="signal-result" role="status"></div><ul id="advice"></ul>
+    <p class="foot">この推定で攻撃を断定できません。共有 IP、検索巡回、Web フックの再送や正常なアクセス集中を確認してください。回線飽和時は上流事業者の対策が必要です。</p>
+  </section>
+</main>

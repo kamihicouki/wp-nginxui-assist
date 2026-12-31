@@ -10,6 +10,14 @@
  */
 namespace WPCTL;
 defined('ABSPATH') || exit;
+// Opt-in diagnostic installations must never start the cache or writer stack.
+// An invalid, explicitly supplied flag also fails closed.
+if (defined('WPCTL_SECURITY_DRY_RUN') && WPCTL_SECURITY_DRY_RUN !== false) {
+    if (WPCTL_SECURITY_DRY_RUN === true) {
+        require_once __DIR__.'/includes/security-preview.php';
+    }
+    return;
+}
 require_once __DIR__.'/includes/rules.php';
 require_once __DIR__.'/includes/speed.php';
 require_once __DIR__.'/includes/waves.php';
@@ -31,14 +39,6 @@ require_once __DIR__.'/includes/invalidation.php';
 require_once __DIR__.'/includes/dependencies.php';
 require_once __DIR__.'/includes/assist-api.php';
 require_once __DIR__.'/includes/alerts.php';
-function sites() {
-    return ['local'=>saved_connection()];
-}
-
-function allowed($site, $operation) {
-    if (!isset(sites()[$site]) || !preg_match('/^[a-z0-9_]+$/D',$site)) return false;
-    return current_user_can('wpctl_'.$site.'_'.$operation);
-}
 
 add_action('admin_menu', __NAMESPACE__.'\\menu');
 add_action('admin_post_wpctl', __NAMESPACE__.'\\submit');

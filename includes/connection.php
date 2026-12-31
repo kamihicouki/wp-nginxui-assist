@@ -2,6 +2,15 @@
 namespace WPCTL;
 defined('ABSPATH') || exit;
 
+function sites() {
+    return ['local'=>saved_connection()];
+}
+
+function allowed($site, $operation) {
+    if (!isset(sites()[$site]) || !preg_match('/^[a-z0-9_]+$/D',$site)) return false;
+    return current_user_can('wpctl_'.$site.'_'.$operation);
+}
+
 function site_domain() { return strtolower((string)wp_parse_url(home_url(),PHP_URL_HOST)); }
 function seal($data) {
     ensure(function_exists('sodium_crypto_secretbox'));
