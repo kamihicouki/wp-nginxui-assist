@@ -31,3 +31,8 @@
 - Node.js 20 以降で `node --test tests/security-*.cjs`、PHP CLI で `php tests/security-mode.php` を実行する。通常モードの回帰試験は CI の Tests を参照。
 - CI の隔離サイトで従来の WordPress テストを順に実行後、`wp eval-file tests/security-wordpress.php` で認可、通信、設定とジョブの不変を確認する。テスト用の URL とテーブルを必要とする。実サイトでは実行しない。
 - ブラウザーでは「通常の変更」で判定を開き、管理経路の遮断、継承消失、他サイト、配置誤りの各例で模擬が開始できないことを確認する。通常例に戻して復旧シナリオを切り替え、診断フレームからの通信がゼロであることを確認する。管理者以外と無効な nonce では 403 になる。
+
+## Step 3 開発専用・読取限定モードとの役割分担
+
+- 本書のドライランモード（`WPCTL_SECURITY_DRY_RUN === true` および単独配布物）は、外部通信・DB 読取を一切行わず、合成例や手元の秘匿済み抜粋だけで安全性を試すためのモードである。
+- Step 3 の開発専用・読取限定モード（`WPCTL_SECURITY_READ_DEV === true`・`local`/`development` 環境・`WPCTL_SECURITY_ALLOWED_HOST` 一致の AND 条件）は、通常版においてキャッシュ用接続（`wpctl_direct`）とは完全分離した `wpctl_security_read` オプションを用い、`GET` 固定 allowlist で実設定の秘匿化診断と匿名アクセスログ集計を行う。実 Nginx への書き込み・reload・自動遮断・自動復旧は Step 4（独立 Watchdog）完了まで封印される。詳細は [security-step3-design.md](security-step3-design.md) を参照。

@@ -43,7 +43,7 @@ function workspace_header($id,$ops) {
     if ($local && array_intersect(['purge','draft','monitor'],$ops)) $tabs['home']='キャッシュ運用';
     if ($local && security_allowed()) $tabs['security']='セキュリティ';
     if (in_array('draft',$ops,true)) $tabs['rules']='更新ルール';
-    if (array_intersect($ops,array_merge(['connect','permissions','preview','status','open','purge_all'],array_keys(resources()))) || manage_roles()) $tabs['system']='接続・システム';
+    if (array_intersect($ops,array_merge(['connect','permissions','preview','status','open','purge_all'],array_keys(resources()))) || manage_roles() || ($local && security_allowed())) $tabs['system']='接続・システム';
     echo '<section class="wc-site"><div class="wc-head"><h2>'.esc_html($local?wp_parse_url(home_url(),PHP_URL_HOST):$id).'</h2><div class="wc-badges">';
     if ($local && (array_intersect(['draft','purge','monitor','connect','status'],$ops))) {
         $conn=$ready?'連携済み':(saved_connection()?'個別更新未設定':'未接続');
@@ -54,7 +54,8 @@ function workspace_header($id,$ops) {
         echo '<span class="wc-state'.($ready && $c['enabled']?' is-ok':'').'">自動更新: '.esc_html($auto).'</span>';
     }
     if ($local && security_allowed()) {
-        echo '<span class="wc-state is-muted">セキュリティ: 診断ドライラン</span>';
+        $sec_live=function_exists(__NAMESPACE__.'\\security_read_status') && !empty(security_read_status()['connected']);
+        echo '<span class="wc-state is-muted">'.esc_html($sec_live?'セキュリティ: 読取診断（書込不可）':'セキュリティ: 診断ドライラン').'</span>';
     }
     echo '</div></div><nav aria-label="操作メニュー">';
     foreach ($tabs as $slug=>$title) echo '<a href="#wc-'.esc_attr($id.'-'.$slug).'">'.esc_html($title).'</a>';

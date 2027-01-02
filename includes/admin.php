@@ -6,6 +6,7 @@ function resources() { return []; }
 function permitted($site,$op) {
     if ($site!=='local') return false;
     if ($op==='connect') return manage_roles() && current_user_can('install_plugins');
+    if (in_array($op,['security_connect','security_refresh','security_disconnect'],true)) return $site==='local' && security_read_allowed();
     if ($op==='permissions') return manage_roles();
     if (in_array($op,['preview','apply','status','restore'],true) && !saved_connection()) return false;
     if (in_array($op,['purge','batch','retry'],true) && !cache_ready()) return false;
@@ -52,7 +53,7 @@ function screen() {
         $local = $id === 'local';
         $ops = array_filter(array_merge(['connect','permissions','monitor','status','preview','open','draft','purge','purge_all'],array_keys(resources())),function($op) use ($id){return permitted($id,$op);});
         $has_sec = $local && security_allowed();
-        $has_sys = (bool)array_intersect($ops,array_merge(['connect','permissions','preview','status','open','purge_all'],array_keys(resources()))) || manage_roles();
+        $has_sys = (bool)array_intersect($ops,array_merge(['connect','permissions','preview','status','open','purge_all'],array_keys(resources()))) || manage_roles() || $has_sec;
         if (!$ops && !$has_sec && !$has_sys) continue;
         workspace_header($id,$ops);
         if ($local && array_intersect(['purge','draft','monitor'],$ops)) {
@@ -130,6 +131,7 @@ function screen() {
         if ($has_sys) {
             panel($id,'system');
             if (permitted($id,'connect')) connection_panel();
+            if ($local && security_allowed()) security_connection_panel();
             if (permitted($id,'status')) direct_panel($cfg);
             if (manage_roles()) alert_settings_panel();
             if (permitted($id,'permissions')) permissions_panel($id);
@@ -150,6 +152,8 @@ function execute($site,$op,$data) {
     $draft_key = 'wpctl_draft_'.$uid;
     switch ($op) {
         case 'connect': return connect_site($data);
+        case 'security_connect': case 'security_refresh': case 'security_disconnect':
+            return security_connect_action($op,$data);
         case 'permissions': return save_permissions($site,$data);
         case 'export':
             nocache_headers();
@@ -211,13 +215,17 @@ function submit() {
     try {
         $result = execute($site,$op,$data);
     } catch (\Throwable $e) {
-        $result = $op==='connect' ? '接続を確認できません。ドメイン、Nginx UI の URL、トークン、待機処理、自動更新の状態を確認してください。' : '入力、接続、権限、最新状態を確認してください。反映結果が不明な場合は状態確認を行ってください。';
-        if ($op==='connect' && isset($data['verify_pages'])) {
-            $result='公開ページの更新を確認できません。HTTPS の公開サイトで「URL ごとに更新する」を反映し、ログイン不要でキャッシュできるページを指定してください。';
+        if (in_array($op,['security_connect','security_refresh','security_disconnect'],true)) {
+            $result = 'セキュリティ読取接続を確認できません。開発環境ガード条件、Nginx UI の HTTPS URL、読取専用トークン（キャッシュ用との重複不可）、レート制限を確認してください。';
+        } else {
+            $result = $op==='connect' ? '接続を確認できません。ドメイン、Nginx UI の URL、トークン、待機処理、自動更新の状態を確認してください。' : '入力、接続、権限、最新状態を確認してください。反映結果が不明な場合は状態確認を行ってください。';
+            if ($op==='connect' && isset($data['verify_pages'])) {
+                $result='公開ページの更新を確認できません。HTTPS の公開サイトで「URL ごとに更新する」を反映し、ログイン不要でキャッシュできるページを指定してください。';
+            }
         }
     }
     set_transient('wpctl_result_'.get_current_user_id(),[$site,$op,is_string($result) ? $result : pretty($result)],120);
-    $tab=['connect'=>'system','draft'=>'rules','save'=>'rules','permissions'=>'system','test'=>'rules','purge'=>'home','retry'=>'home','traffic'=>'home','crawl'=>'home','batch'=>'home','download'=>'system','status'=>'system','preview'=>'system','apply'=>'system','restore'=>'system'][$op] ?? 'system';
+    $tab=['connect'=>'system','security_connect'=>'system','security_refresh'=>'system','security_disconnect'=>'system','draft'=>'rules','save'=>'rules','permissions'=>'system','test'=>'rules','purge'=>'home','retry'=>'home','traffic'=>'home','crawl'=>'home','batch'=>'home','download'=>'system','status'=>'system','preview'=>'system','apply'=>'system','restore'=>'system'][$op] ?? 'system';
     wp_safe_redirect(add_query_arg('section',$site.'-'.$tab,admin_url('admin.php?page=wpctl')));
     exit;
 }

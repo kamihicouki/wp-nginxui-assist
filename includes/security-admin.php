@@ -21,7 +21,7 @@ function security_authorize_open() {
     }
 }
 
-function security_sandbox_html() {
+function security_sandbox_html(?array $seed = null) {
     $root = dirname(__DIR__);
     // サイト設定・トークン・DB 情報はこの隔離ドキュメントに一切渡さない。
     $files = [
@@ -42,9 +42,18 @@ function security_sandbox_html() {
         '<meta name="viewport" content="width=device-width, initial-scale=1">'.
         '<title>セキュリティ診断</title><style nonce="'.$key.'">'.$files['style'].'</style>'.
         '</head><body>'.$files['panel'];
-    foreach (['analysis', 'model', 'view'] as $script) {
+    foreach (['analysis', 'model'] as $script) {
         $html .= '<script nonce="'.$key.'">'.$files[$script].'</script>';
     }
+    // 開発専用の明示オプトイン時のみ、秘匿化済みシード JSON を view スクリプトの前に埋め込む。
+    if ($seed !== null) {
+        $json = wp_json_encode($seed, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_UNICODE);
+        if (!is_string($json)) {
+            $json = '{}';
+        }
+        $html .= '<script id="wpctl-security-seed" type="application/json" nonce="'.$key.'">'.$json.'</script>';
+    }
+    $html .= '<script nonce="'.$key.'">'.$files['view'].'</script>';
     $html .= '</body></html>';
     return '<iframe title="セキュリティ診断" sandbox="allow-scripts" referrerpolicy="no-referrer" '.
         'class="wc-sec-frame" srcdoc="'.
@@ -53,17 +62,47 @@ function security_sandbox_html() {
 
 function security_panel($id) {
     if ($id !== 'local' || !security_allowed()) return;
+    $status = function_exists(__NAMESPACE__.'\\security_read_status')
+        ? security_read_status()
+        : ['enabled' => false, 'connected' => false, 'log_adapter' => 'none', 'log_status' => ''];
+    $api_label = 'ドライラン（書込無効）';
+    $log_label = '手動集計（読取 API 未接続）';
+    $watchdog_label = '未接続';
+    if (!empty($status['enabled'])) {
+        $api_label = !empty($status['connected'])
+            ? '読取限定・接続済（GET のみ／書込無効）'
+            : '未接続（開発ガード通過）';
+        if (!empty($status['connected'])) {
+            $adapter = $status['log_adapter'] ?? 'none';
+            $log_status = $status['log_status'] ?? '';
+            if (in_array($log_status, ['unknown', 'stale', 'pending', 'error'], true)) {
+                $log_label = '判定保留（遅延・欠測）';
+            } elseif ($adapter === 'collector') {
+                $log_label = '匿名集計（コレクタ）';
+            } elseif ($adapter === 'nginxui_api') {
+                $log_label = '匿名集計（読取 API）';
+            }
+        }
+        $watchdog_label = '未接続（Step 4 実装まで封印）';
+    }
     panel($id, 'security');
     echo '<div class="wc-stats wc-sec-status">';
-    metric('管理 API', 'ドライラン（書込無効）');
-    metric('アクセスログ分析', '手動集計（読取 API 未接続）');
-    metric('独立 Watchdog', '未接続');
+    metric('管理 API', $api_label);
+    metric('アクセスログ分析', $log_label);
+    metric('独立 Watchdog', $watchdog_label);
     echo '</div>';
     if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
         security_authorize_open();
-        echo '<div class="wc-sec-bar"><span>ドライラン診断パネルを開いています（外部通信・保存・実環境反映は行いません）。</span>'.
+        // 明示チェックボックス付きで読取接続済のときだけライブシードを読み込む。
+        $live_seed = (!empty($status['connected']) && !empty($_POST['wpctl_security_live']))
+            ? security_build_live_seed()
+            : null;
+        $bar_text = $live_seed !== null
+            ? '開発専用の読取診断パネルを開いています（GET 読取・秘匿化済み／外部通信・書込・実環境反映は行いません）。'
+            : 'ドライラン診断パネルを開いています（外部通信・保存・実環境反映は行いません）。';
+        echo '<div class="wc-sec-bar"><span>'.esc_html($bar_text).'</span>'.
             '<a class="button button-secondary" href="'.esc_url(admin_url('admin.php?page=wpctl#wc-local-security')).'">パネルを閉じる</a></div>';
-        echo security_sandbox_html();
+        echo security_sandbox_html($live_seed);
         echo '</div>';
         return;
     }
@@ -76,6 +115,9 @@ function security_panel($id) {
         '</ul>';
     echo '<form method="post" action="'.esc_url(admin_url('admin.php?page=wpctl#wc-local-security')).'">';
     wp_nonce_field('wpctl_security_open', 'wpctl_security_nonce', false);
+    if (!empty($status['connected'])) {
+        echo '<p class="wc-sec-live-opt"><label><input type="checkbox" name="wpctl_security_live" value="1"> 秘匿化済みの実設定スナップショットと匿名集計を読み込んで開く（GET 読取のみ・書込不可）</label></p>';
+    }
     submit_button('セキュリティ診断パネルを開く', 'primary', 'submit', false);
     echo '</form></div>';
     echo '</div>';

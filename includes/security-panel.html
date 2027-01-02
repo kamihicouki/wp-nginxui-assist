@@ -5,11 +5,12 @@
   </header>
   <p class="lede">ブラウザー内で比較します。設定・ログの取得、送信、保存、実際の反映は行いません。</p>
   <div class="status">
-    <div>管理 API<strong>接続なし</strong></div>
-    <div>独立監視<strong>未接続</strong></div>
-    <div>正常確認済みの版<strong>未取得</strong></div>
-    <div>実環境への反映<strong class="denied">不可</strong></div>
+    <div>管理 API<strong id="status-api">接続なし</strong></div>
+    <div>独立監視<strong id="status-watchdog">未接続</strong></div>
+    <div>正常確認済みの版<strong id="status-rev">未取得</strong></div>
+    <div>実環境への反映<strong id="status-apply" class="denied">不可</strong></div>
   </div>
+  <div id="seed-error" hidden></div>
   <nav aria-label="診断メニュー">
     <button data-tab="compare" aria-pressed="true">変更の診断</button>
     <button data-tab="recovery" aria-pressed="false">復旧シミュレーション</button>
@@ -30,6 +31,7 @@
       </label>
     </div>
     <p>秘密・利用者情報を取り除いた単一サイトの抜粋だけを使用してください。例を選ぶと入力を置き換えます。</p>
+    <div id="snapshot-meta" class="snapshot-meta" hidden></div>
     <label>対象ホスト <input id="host" type="text" value="example.test" maxlength="253" autocomplete="off" spellcheck="false"></label>
     <div class="editors">
       <label>現行の設定<textarea id="current" maxlength="65536" rows="10" wrap="off" spellcheck="false" autocomplete="off"></textarea></label>
@@ -68,11 +70,18 @@
     </div>
     <button class="primary" id="simulate">模擬記録を作成</button>
     <div id="simulation" role="status"></div><ol id="events"></ol>
+    <details id="handoff-preview" class="handoff-preview" hidden>
+      <summary>Step 4 Watchdog 受け渡し契約プレビュー（wpctl_watchdog_handoff_v1・送信不可）</summary>
+      <p id="handoff-note" class="meta-note"></p>
+      <pre id="handoff-json" class="code-box"></pre>
+    </details>
     <p class="foot">WP や管理 API が停止すると、この画面では復元できません。直接編集も同じ承認経路を通すか、別の管理経路で変更者と現在版を照合してください。</p>
   </section>
   <section id="signals" hidden>
     <h2>集計値から変化を確認</h2>
     <p>数値は合成例です。直前と現在の同じ長さの時間窓で比較します。個別 IP、URL、ログ原文は入力できません。</p>
+    <div id="metrics-seed-error" hidden></div>
+    <div id="metrics-summary" class="metrics-summary" hidden></div>
     <div class="controls" id="metrics">
       <label>窓の長さ（秒）<input id="windowSeconds" type="number" min="10" max="3600" value="60" required></label>
       <label>集計の遅れ（秒）<input id="lagSeconds" type="number" min="0" max="86400" value="0" required></label>
