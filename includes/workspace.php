@@ -30,8 +30,14 @@ add_action('admin_bar_menu',__NAMESPACE__.'\\toolbar',999);
 function workspace_assets($hook) {
     if ($hook!=='toplevel_page_wpctl') return;
     $base=plugin_dir_url(dirname(__DIR__).'/wp-nginxui-assist.php');
-    wp_enqueue_style('wpctl',$base.'assets/admin.css',[],'0.11.0');
-    wp_enqueue_script('wpctl',$base.'assets/admin.js',[],'0.11.0',true);
+    wp_enqueue_style('wpctl',$base.'assets/admin.css',[],'0.11.2');
+    wp_enqueue_script('wpctl',$base.'assets/admin.js',[],'0.11.2',true);
+    if (function_exists(__NAMESPACE__.'\\security_allowed') && security_allowed()) {
+        wp_enqueue_style('wpctl-security-preview',$base.'assets/security-preview.css',['wpctl'],'0.11.3');
+        wp_enqueue_script('wpctl-security-analysis',$base.'assets/security-analysis.js',[],'0.11.3',true);
+        wp_enqueue_script('wpctl-security-model',$base.'assets/security-model.js',[],'0.11.3',true);
+        wp_enqueue_script('wpctl-security-preview',$base.'assets/security-preview.js',['wpctl-security-analysis','wpctl-security-model'],'0.11.3',true);
+    }
 }
 add_action('admin_enqueue_scripts',__NAMESPACE__.'\\workspace_assets');
 
@@ -40,24 +46,33 @@ function workspace_header($id,$ops) {
     $ready=$local && cache_ready();
     $c=config();
     $tabs=[];
-    if ($local && array_intersect(['purge','draft','monitor'],$ops)) $tabs['home']='キャッシュ';
+    if ($local && array_intersect(['purge','draft','monitor'],$ops)) $tabs['home']='キャッシュ運用';
+    if ($local && security_allowed()) $tabs['security']='セキュリティ';
     if (in_array('draft',$ops,true)) $tabs['rules']='更新ルール';
-    if (in_array('monitor',$ops,true)) $tabs['history']='処理履歴';
-    if (array_intersect($ops,array_merge(['preview','status','open','purge_all'],array_keys(resources())))) $tabs['server']='サーバー管理';
-    if (in_array('connect',$ops,true)) $tabs['link']='接続設定';
-    if (in_array('permissions',$ops,true)) $tabs['access']='権限設定';
-    echo '<section class="wc-site"><div class="wc-head"><h2>'.esc_html($local?wp_parse_url(home_url(),PHP_URL_HOST):$id).'</h2>';
-    if ($local && array_intersect(['draft','purge','monitor'],$ops)) echo '<span class="wc-state">'.($ready?'連携先を設定済み':(saved_connection()?'接続済み・パージ未設定':'連携先が未設定')).'</span>';
-    echo '</div><nav aria-label="操作メニュー">';
+    if (array_intersect($ops,array_merge(['connect','permissions','preview','status','open','purge_all'],array_keys(resources()))) || manage_roles() || ($local && security_allowed())) $tabs['system']='接続・システム';
+    echo '<section class="wc-site"><div class="wc-head"><h2>'.esc_html($local?wp_parse_url(home_url(),PHP_URL_HOST):$id).'</h2><div class="wc-badges">';
+    if ($local && (array_intersect(['draft','purge','monitor','connect','status'],$ops))) {
+        $conn=$ready?'連携済み':(saved_connection()?'個別更新未設定':'未接続');
+        echo '<span class="wc-state'.($ready?' is-ok':'').'">キャッシュ接続: '.esc_html($conn).'</span>';
+    }
+    if ($local && array_intersect(['draft','purge','monitor'],$ops)) {
+        $auto=$ready && $c['enabled']?(($c['automatic']??true)?'おまかせ':'指定のみ'):'停止中';
+        echo '<span class="wc-state'.($ready && $c['enabled']?' is-ok':'').'">自動更新: '.esc_html($auto).'</span>';
+    }
+    if ($local && security_allowed()) {
+        $sec_live=function_exists(__NAMESPACE__.'\\security_read_status') && !empty(security_read_status()['connected']);
+        echo '<span class="wc-state is-muted">'.esc_html($sec_live?'セキュリティ: 読取診断（書込不可）':'セキュリティ: 診断ドライラン').'</span>';
+    }
+    echo '</div></div><nav aria-label="操作メニュー">';
     foreach ($tabs as $slug=>$title) echo '<a href="#wc-'.esc_attr($id.'-'.$slug).'">'.esc_html($title).'</a>';
     echo '</nav>';
-    if (!isset($tabs['home'])) return;
-    panel($id,'home');
+}
+function workspace_home_summary($id) {
+    $ready=$id==='local' && cache_ready();
+    $c=config();
     echo '<div class="wc-stats">';
     if (permitted($id,'draft')) {
         metric('自動更新',$ready && $c['enabled']?(($c['automatic']??true)?'おまかせ':'指定のみ'):'停止中');
-        metric('更新ルール',count($c['rules']).' 件');
-        metric('事前生成の除外',count($c['policy']['exclude']).' 件');
     }
     if (permitted($id,'monitor') || permitted($id,'purge')) {
         global $wpdb;
@@ -66,21 +81,15 @@ function workspace_header($id,$ops) {
         metric('失敗',(int)$counts->failed.' 件');
     }
     echo '</div>';
-    if (!$ready) echo '<div class="wc-guide"><h3>キャッシュ更新を始めるには</h3><p>「接続設定」で Nginx UI を登録します。個別削除が使えない場合は期限切れまで古い内容が残ります。</p><a href="https://github.com/kamihicouki/wp-nginxui-assist/blob/main/README.ja.md" target="_blank" rel="noopener noreferrer">接続手順を開く ↗</a></div>';
-    if (permitted($id,'draft')) {
-        if (!($c['automatic']??true)) {
-            $missingTypes=array_diff(get_post_types(['public'=>true]),array_column($c['rules'],'type'),['attachment']);
-            if ($missingTypes) echo '<p>自動更新の対象外です。'.esc_html(implode('、',$missingTypes)).' の更新ルールを確認してください。</p>';
-        }
-        echo '<p>REST API と管理画面の保存を監視します。保存後の処理状況は更新履歴で確認できます。</p>';
-        echo '<h3>投稿を保存すると、どこが更新されますか？</h3><p>投稿 ID を指定すると、対象ページと処理内容を確認できます。試算ではキャッシュを変更しません。</p>';
-        form($id,'test');
-        echo '<label>投稿 ID <input type="number" name="post_id" min="1" required></label> <label>操作 <select name="event">';
-        foreach(events() as $event) echo '<option value="'.esc_attr($event).'">'.esc_html(event_label($event)).'</option>';
-        echo '</select></label> ';
-        button('対象を試算');
+    if (!$ready) {
+        echo '<div class="wc-guide"><h3>キャッシュ更新を始めるには</h3><p>「接続・システム」で Nginx UI を登録します。個別削除が使えない場合は期限切れまで古い内容が残ります。</p>';
+        if (permitted($id,'connect')) echo '<a class="button button-secondary" href="#wc-'.esc_attr($id).'-system">接続設定を開く</a> ';
+        echo '<a href="https://github.com/kamihicouki/wp-nginxui-assist/blob/main/README.ja.md" target="_blank" rel="noopener noreferrer">接続手順 ↗</a></div>';
     }
-    if (!permitted($id,'purge')) echo '</div>';
+    if (permitted($id,'draft') && !($c['automatic']??true)) {
+        $missingTypes=array_diff(get_post_types(['public'=>true]),array_column($c['rules'],'type'),['attachment']);
+        if ($missingTypes) echo '<p>自動更新の対象外です。'.esc_html(implode('、',$missingTypes)).' の更新ルールを確認してください。</p>';
+    }
 }
 function metric($title,$value) {
     echo '<div><span>'.esc_html($title).'</span><strong>'.esc_html($value).'</strong></div>';

@@ -1,0 +1,369 @@
+<main id="app" class="wpctl-sec-app" data-mode="quick" data-layout="floating" data-dock-size="md">
+  <header class="top-header">
+    <div class="header-main">
+      <div class="title-block">
+        <div class="title-row sec-embed-hide">
+          <span class="brand">WP NGINX UI ASSIST</span>
+          <h1>セキュリティ診断</h1>
+          <span class="mode">ドライラン専用</span>
+        </div>
+        <div class="title-row sec-embed-only">
+          <span class="mode">ドライラン専用</span>
+          <span class="lede-inline">ブラウザー内で設定と匿名集計を比較します（外部送信・保存・実反映なし）</span>
+        </div>
+        <p class="lede sec-embed-hide">ブラウザー内で設定と匿名集計を比較します。外部送信・保存・実環境への反映は行いません。</p>
+        <div class="header-meta tier-std" id="header-meta-row">
+          <span class="meta-chip"><span class="dot dot-ok"></span>API: <strong id="meta-api">接続なし</strong></span>
+          <span class="meta-chip"><span class="dot dot-warn"></span>Watchdog: <strong id="meta-watchdog">未接続</strong></span>
+          <span class="meta-chip">版: <code id="meta-rev">未取得</code></span>
+          <span class="meta-chip tier-adv" id="header-adv-meta">対象ホスト: <code id="meta-host">example.test</code> ／ <span id="meta-includes">合成例</span></span>
+        </div>
+      </div>
+
+      <div class="mode-switch-wrap">
+        <div class="mode-switch" role="group" aria-label="表示・操作モードと出力パネル配置">
+          <button type="button" class="mode-btn" data-mode="quick" aria-pressed="true">
+            <span class="mode-title">クイック</span>
+            <span class="mode-sub">案B・フローティング</span>
+          </button>
+          <button type="button" class="mode-btn" data-mode="standard" aria-pressed="false">
+            <span class="mode-title">スタンダード（閲覧）</span>
+            <span class="mode-sub">案A・右固定</span>
+          </button>
+          <button type="button" class="mode-btn" data-mode="advanced" aria-pressed="false">
+            <span class="mode-title">アドバンス（編集）</span>
+            <span class="mode-sub">案C・下部ドック</span>
+          </button>
+        </div>
+        <p class="mode-desc" id="mode-desc">初心者向け：コードを隠し、ON/OFF カードと右下のフローティングドックで静かに影響を確認します。</p>
+      </div>
+    </div>
+
+    <div class="status sec-embed-hide">
+      <div>管理 API<strong id="status-api">接続なし</strong></div>
+      <div>独立監視<strong id="status-watchdog">未接続</strong></div>
+      <div>正常確認済みの版<strong id="status-rev">未取得</strong></div>
+      <div>実環境への反映<strong id="status-apply" class="denied">不可</strong></div>
+    </div>
+    <div id="seed-error" hidden></div>
+
+    <nav class="main-nav" aria-label="診断メニュー">
+      <button type="button" data-tab="compare" aria-pressed="true">セキュリティ設定</button>
+      <button type="button" data-tab="signals" aria-pressed="false">トラフィック・異常検知</button>
+      <button type="button" data-tab="recovery" aria-pressed="false">復旧シミュレーション</button>
+    </nav>
+  </header>
+
+  <div id="workspace" class="workspace" data-mode="quick" data-layout="floating" data-dock-size="md">
+    <div id="input-pane" class="input-pane">
+      <!-- タブ1: セキュリティ設定 -->
+      <section id="compare" class="pane-section">
+        <div class="section-head">
+          <div>
+            <h2>セキュリティ設定と変更診断</h2>
+            <p class="section-note">設定を変えても画面はスクロールせず、出力パネルのタブも勝手に切り替わりません。</p>
+          </div>
+          <div class="inline-badges">
+            <span class="pill" id="input-change-pill">変更なし</span>
+            <span class="pill" id="input-risk-pill">検査済み</span>
+          </div>
+        </div>
+
+        <!-- プリセット選択（全モード共通） -->
+        <div class="preset-bar" aria-label="目的別プリセット">
+          <span class="preset-label">目的別プリセット</span>
+          <div class="preset-buttons">
+            <button type="button" class="preset-btn" data-preset="minimal">最小安全</button>
+            <button type="button" class="preset-btn" data-preset="standard">標準保護</button>
+            <button type="button" class="preset-btn" data-preset="strict">厳格保護</button>
+          </div>
+          <button type="button" class="ghost-btn" id="reset-baseline">変更を元に戻す</button>
+        </div>
+
+        <!-- スタンダード / アドバンス: 対象ホスト・合成例・スナップショット情報 -->
+        <div class="context-bar tier-std">
+          <label class="field-inline">対象ホスト
+            <input id="host" type="text" value="example.test" maxlength="253" autocomplete="off" spellcheck="false">
+          </label>
+          <label class="field-inline">合成例・入力元
+            <select id="sample">
+              <option value="normal">通常の変更</option>
+              <option value="lockout">管理者・フォームの遮断</option>
+              <option value="inherit">ヘッダーの継承消失</option>
+              <option value="boundary">別サイトを含む変更</option>
+              <option value="context">制限ゾーンの配置誤り</option>
+              <option value="custom">手入力</option>
+            </select>
+          </label>
+        </div>
+        <div id="snapshot-meta" class="snapshot-meta tier-std" hidden></div>
+
+        <!-- 6項目の安全トグルカード（全モードで直感的に操作可能） -->
+        <div class="toggle-grid" id="toggle-grid" aria-label="セキュリティ保護トグル"></div>
+
+        <!-- アドバンス専用: 直接編集エディタ -->
+        <div class="adv-editor-block tier-adv">
+          <div class="adv-editor-head">
+            <div>
+              <h3>Nginx 設定の直接編集（アドバンス）</h3>
+              <p class="section-note">秘密・利用者情報を取り除いた単一サイトの抜粋だけを使用してください。入力は下部ドックの左右比較 Diff と所見へ自動反映されます。</p>
+            </div>
+            <div class="actions">
+              <button type="button" id="apply-toggles">トグルから候補へ反映</button>
+              <button type="button" class="primary" id="inspect">変更を診断</button>
+              <button type="button" id="clear">入力を消去</button>
+            </div>
+          </div>
+          <div class="editors">
+            <label>現行の設定（比較元）<textarea id="current" maxlength="65536" rows="10" wrap="off" spellcheck="false" autocomplete="off"></textarea></label>
+            <label>変更候補（直接編集可）<textarea id="candidate" maxlength="65536" rows="10" wrap="off" spellcheck="false" autocomplete="off"></textarea></label>
+          </div>
+        </div>
+
+        <div id="result" role="status" aria-live="polite"></div>
+        <div id="review" hidden>
+          <div id="findings" class="tier-std"></div>
+          <details class="tier-std"><summary id="changes-title">差分</summary><ol id="changes"></ol></details>
+          <details><summary>反映前の確認項目と制約</summary>
+            <ul>
+              <li>対象と関連ファイルの版を再取得し、同じ Nginx・モジュールの隔離構成で全体を検査。</li>
+              <li>別回線から公開ページ、管理者の再ログイン、管理用 POST、フォーム、REST と連携先を確認。</li>
+              <li>他サイトとキャッシュへの影響、復元元の版、独立監視による期限切れ時の復帰を確認。</li>
+            </ul>
+            <p class="foot">限定した静的検査です。実際の構文試験や到達確認は未実施です。未展開の include、正規表現、変数、別ファイルの継承は個別に確認してください。</p>
+          </details>
+          <div class="actions">
+            <button type="button" class="primary open-preview-btn">安全チェック・反映プレビュー</button>
+            <button type="button" id="to-recovery">復旧の流れを見る</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- タブ2: トラフィック・異常検知 -->
+      <section id="signals" class="pane-section" hidden>
+        <div class="section-head">
+          <div>
+            <h2>トラフィック・異常検知</h2>
+            <p class="section-note">直前と現在の同じ長さの時間窓で比較します。個別 IP、URL、ログ原文は入力・表示しません。</p>
+          </div>
+          <span class="pill" id="signal-tier-badge">簡易表示</span>
+        </div>
+
+        <!-- クイック向け平易サマリー -->
+        <div class="quick-signal-card tier-quick-only" id="quick-signal-summary">
+          <h3>現在のアクセス傾向（かんたん確認）</h3>
+          <p id="quick-signal-text">直前と現在の件数から、急なアクセス増加やログイン失敗の偏りを確認できます。</p>
+          <div class="kpi-mini-grid" id="quick-signal-kpis"></div>
+        </div>
+
+        <!-- スタンダード / アドバンス: ログ根拠サマリー＆バーグラフ -->
+        <div class="evidence-card tier-std" id="signal-evidence-card">
+          <h3>ログ根拠サマリー</h3>
+          <div class="evidence-meta-grid" id="signal-evidence-meta"></div>
+          <div class="mini-bars" id="signal-bars"></div>
+        </div>
+
+        <div id="metrics-seed-error" hidden></div>
+        <div id="metrics-summary" class="metrics-summary tier-std" hidden></div>
+
+        <!-- 数値入力（アドバンスはフル7項目、クイック/スタンダードはコンパクト整理） -->
+        <div class="controls" id="metrics">
+          <label class="tier-std">窓の長さ（秒）<input id="windowSeconds" type="number" min="10" max="3600" value="60" required></label>
+          <label class="tier-std">集計の遅れ（秒）<input id="lagSeconds" type="number" min="0" max="86400" value="0" required></label>
+          <label>直前の総件数<input id="baseline" type="number" min="0" max="1000000000" value="120" required></label>
+          <label>現在の総件数<input id="requests" type="number" min="0" max="1000000000" value="650" required></label>
+          <label>現在のログイン失敗件数<input id="loginFailures" type="number" min="0" max="1000000000" value="110" required></label>
+          <label>現在の 5xx 件数<input id="errors" type="number" min="0" max="1000000000" value="40" required></label>
+          <label class="tier-std">現在の送信元数（重複なし）<input id="clients" type="number" min="0" max="1000000000" value="190" required></label>
+        </div>
+        <div class="actions">
+          <button type="button" class="primary" id="analyze">変化を確認</button>
+          <button type="button" class="tier-std" id="load-sample-metrics">合成ログ例を適用</button>
+        </div>
+        <div id="signal-result" role="status"></div>
+        <ul id="advice"></ul>
+        <p class="foot">この推定で攻撃を断定できません。共有 IP、検索巡回、Web フックの再送や正常なアクセス集中を確認してください。回線飽和時は上流事業者の対策が必要です。</p>
+      </section>
+
+      <!-- タブ3: 復旧シミュレーション -->
+      <section id="recovery" class="pane-section" hidden>
+        <div class="section-head">
+          <div>
+            <h2>仮適用から確定までの模擬記録</h2>
+            <p class="section-note">正常確認済みの版（LKG）と独立した監視がある場合を仮定します。実際のタイマー、監査ログ、バックアップは作成しません。</p>
+          </div>
+          <span class="pill">実反映 封印中</span>
+        </div>
+        <div class="controls">
+          <label>想定する状況
+            <select id="outcome">
+              <option value="unmonitored">独立監視なし</option>
+              <option value="confirmed">管理者の確認成功</option>
+              <option value="timeout">確定期限の超過</option>
+              <option value="unreachable">管理画面に到達できない</option>
+              <option value="conflict">第三者による並行編集</option>
+            </select>
+          </label>
+          <label>確定期限（秒） <input type="number" id="ttl" value="120" min="30" max="900" required></label>
+        </div>
+        <div class="actions">
+          <button type="button" class="primary" id="simulate">模擬記録を作成</button>
+          <button type="button" class="open-preview-btn">安全チェック・反映プレビュー</button>
+        </div>
+        <div id="simulation" role="status"></div>
+        <ol id="events" class="timeline-list"></ol>
+        <details id="handoff-preview" class="handoff-preview tier-adv" hidden>
+          <summary>Step 4 Watchdog 受け渡し契約プレビュー（wpctl_watchdog_handoff_v1・送信不可）</summary>
+          <p id="handoff-note" class="meta-note"></p>
+          <pre id="handoff-json" class="code-box"></pre>
+        </details>
+        <p class="foot">WP や管理 API が停止すると、この画面では復元できません。直接編集も同じ承認経路を通すか、別の管理経路で変更者と現在版を照合してください。</p>
+      </section>
+    </div>
+
+    <!-- 独立 Nginx / Nginx UI 出力パネル（モードに応じて 案B / 案A / 案C に変形） -->
+    <aside id="output-dock" class="output-dock" aria-label="独立 Nginx 出力パネル">
+      <!-- 案B（クイック）専用: ホバー＆クリック展開ピル -->
+      <div class="dock-float-trigger" id="float-trigger" role="button" tabindex="0" aria-expanded="false" aria-controls="dock-shell">
+        <span class="float-dot" id="float-dot"></span>
+        <span class="float-title">Nginx 出力（プレビュー）</span>
+        <span class="dock-stat" id="float-diff-stat">+0 / -0</span>
+        <span class="dock-stat is-risk" id="float-risk-stat">停止 0</span>
+        <span class="float-chevron" aria-hidden="true">▲</span>
+      </div>
+
+      <div class="dock-shell" id="dock-shell">
+        <!-- 案C（アドバンス）専用: ドラッグリサイズハンドル -->
+        <div class="dock-resize-handle" id="dock-resize-handle" role="separator" aria-orientation="horizontal" aria-label="ボトムドックの高さを調整" tabindex="0">
+          <span class="resize-grip"></span>
+        </div>
+
+        <div class="dock-header">
+          <div class="dock-title-group">
+            <span class="dock-badge" id="dock-mode-badge">プレビュー</span>
+            <strong id="dock-title">Nginx 出力</strong>
+            <span class="dock-meta-text" id="dock-host-rev">example.test ・ rev: 未取得</span>
+          </div>
+          <div class="dock-header-stats">
+            <span class="dock-stat" id="dock-diff-stat">+0 / -0</span>
+            <span class="dock-stat" id="dock-block-stat">停止 0</span>
+            <span class="dock-stat" id="dock-warn-stat">要確認 0</span>
+            <div class="dock-size-controls" id="dock-size-controls" role="group" aria-label="ドックの高さ">
+              <button type="button" class="size-btn" data-dock-size="min" aria-pressed="false">最小化</button>
+              <button type="button" class="size-btn" data-dock-size="sm" aria-pressed="false">小</button>
+              <button type="button" class="size-btn" data-dock-size="md" aria-pressed="true">中</button>
+              <button type="button" class="size-btn" data-dock-size="lg" aria-pressed="false">大</button>
+            </div>
+            <button type="button" class="dock-pin-btn" id="dock-pin-btn">右に固定して見る</button>
+            <button type="button" class="dock-close-btn" id="dock-close-float" aria-label="フローティングパネルを折りたたむ">閉じる</button>
+            <button type="button" class="primary dock-cta-adv open-preview-btn">安全チェック・反映プレビュー</button>
+          </div>
+        </div>
+
+        <!-- 案A / 案C 独立サブタブ（入力操作で勝手に切り替えない） -->
+        <div class="dock-tabs" role="tablist" aria-label="Nginx 出力パネルのタブ">
+          <button type="button" role="tab" class="dock-tab" data-dock-tab="diff" aria-selected="true">変更差分 (Diff)</button>
+          <button type="button" role="tab" class="dock-tab" data-dock-tab="config" aria-selected="false">生成コンフィグ</button>
+          <button type="button" role="tab" class="dock-tab" data-dock-tab="findings" aria-selected="false">リスク所見</button>
+          <button type="button" role="tab" class="dock-tab" data-dock-tab="evidence" aria-selected="false">ログ根拠</button>
+          <button type="button" role="tab" class="dock-tab tier-adv" data-dock-tab="handoff" aria-selected="false">Watchdog 契約</button>
+        </div>
+
+        <!-- 案B（クイック）用コンパクトプレビュー -->
+        <div class="dock-float-summary" id="dock-float-summary">
+          <p class="dock-float-status" id="float-status-text">現在の設定は変更なしです。</p>
+          <div id="float-impact-list" class="float-impact-list"></div>
+          <div class="dock-float-actions">
+            <button type="button" class="ghost-btn" id="float-to-standard">右に固定して差分を見る</button>
+            <button type="button" class="primary open-preview-btn">安全チェック・反映プレビュー</button>
+          </div>
+        </div>
+
+        <!-- 案A / 案C 本体 -->
+        <div class="dock-body" id="dock-body">
+          <!-- サブタブ: Diff -->
+          <div class="dock-pane" data-dock-pane="diff">
+            <div class="dock-toolbar">
+              <div class="seg-group" role="group" aria-label="差分フィルタ">
+                <button type="button" class="seg-btn" data-diff-filter="changes" aria-pressed="true">変更のみ</button>
+                <button type="button" class="seg-btn" data-diff-filter="all" aria-pressed="false">全文</button>
+              </div>
+              <div class="seg-group tier-adv" role="group" aria-label="差分表示形式">
+                <button type="button" class="seg-btn" data-diff-style="split" aria-pressed="true">左右比較</button>
+                <button type="button" class="seg-btn" data-diff-style="unified" aria-pressed="false">Unified</button>
+              </div>
+              <span class="dock-focus-label" id="dock-focus-label"></span>
+            </div>
+            <div id="dock-diff-view" class="diff-viewport"></div>
+          </div>
+
+          <!-- サブタブ: 生成コンフィグ -->
+          <div class="dock-pane" data-dock-pane="config" hidden>
+            <div class="dock-toolbar">
+              <span class="dock-hint" id="dock-config-hint">閲覧専用（編集ロック中）</span>
+              <button type="button" class="ghost-btn" id="copy-config-btn">コンフィグをコピー</button>
+            </div>
+            <div id="dock-config-view" class="config-viewport"></div>
+          </div>
+
+          <!-- サブタブ: リスク所見 -->
+          <div class="dock-pane" data-dock-pane="findings" hidden>
+            <div id="dock-findings-summary" class="dock-findings-summary"></div>
+            <div id="dock-findings-list" class="dock-findings-list"></div>
+            <details class="dock-struct-diff">
+              <summary id="dock-struct-title">値を伏せた構造差分</summary>
+              <ol id="dock-struct-list"></ol>
+            </details>
+          </div>
+
+          <!-- サブタブ: ログ根拠 -->
+          <div class="dock-pane" data-dock-pane="evidence" hidden>
+            <div id="dock-evidence-view" class="dock-evidence-view"></div>
+          </div>
+
+          <!-- サブタブ: Watchdog 契約（アドバンス向け） -->
+          <div class="dock-pane" data-dock-pane="handoff" hidden>
+            <div id="dock-handoff-view" class="dock-handoff-view"></div>
+          </div>
+        </div>
+
+        <!-- 案A（スタンダード）固定フッター CTA -->
+        <div class="dock-footer">
+          <button type="button" class="ghost-btn" id="dock-reset-btn">変更を元に戻す</button>
+          <button type="button" class="primary open-preview-btn">安全チェック・反映プレビュー</button>
+        </div>
+      </div>
+    </aside>
+  </div>
+
+  <!-- 安全チェック・反映プレビューモーダル -->
+  <div id="preview-modal" class="modal-backdrop" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="preview-modal-title">
+      <div class="modal-head">
+        <div>
+          <h2 id="preview-modal-title">安全チェック・反映プレビュー</h2>
+          <p class="section-note">構文検査だけでなく、管理経路・フォーム・継承消失・別サイト境界をまとめて確認します。</p>
+        </div>
+        <button type="button" class="ghost-btn" id="close-preview-modal">閉じる</button>
+      </div>
+      <div id="modal-summary-banner" class="sec-notice info"></div>
+      <div class="modal-section">
+        <h3>主要経路のロックアウト防止チェック</h3>
+        <div id="modal-route-checks" class="route-check-grid"></div>
+      </div>
+      <div class="modal-section">
+        <h3>変更行のサマリー</h3>
+        <p id="modal-diff-summary" class="modal-diff-text"></p>
+        <div id="modal-findings-list" class="modal-findings-list"></div>
+      </div>
+      <div class="sec-notice warn modal-seal">
+        <strong>実環境への反映は封印中です（can_apply: false）</strong>
+        <p>実 Nginx への設定書き込み・reload・自動遮断・自動ロールバックは、Step 4 の独立 Watchdog 実装と検証が完了するまで実行できません。</p>
+      </div>
+      <div class="modal-foot">
+        <button type="button" id="modal-back-btn">戻る</button>
+        <button type="button" class="primary" disabled>実環境へ反映（Step 4 で有効化）</button>
+      </div>
+    </div>
+  </div>
+</main>

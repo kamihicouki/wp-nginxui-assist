@@ -24,10 +24,11 @@ function browser_mode($text) {
     return preg_match('/^ *# wpctl browser (validate|fingerprint)$/m',$text,$match)?$match[1]:'strict';
 }
 function direct_panel($c) {
-    panel('local','server');
-    echo '<h3>'.esc_html(site_domain()).' のサイト設定</h3><p>対象 <code>'.esc_html($c['name']).'</code> ／ 反映時には Nginx 全体が再読み込みされます。</p>';
-    form('local','status');button('最新の設定を取得');
+    $draft=unseal(get_transient('wpctl_diff_'.get_current_user_id()));
     $state=unseal(get_transient('wpctl_edit_'.get_current_user_id()));
+    echo '<details class="wc-fold"'.($draft?' open':'').'><summary>Nginx サイト設定の取得・反映・復元（'.esc_html($c['name']).'）</summary><div class="wc-fold-body">';
+    echo '<p>対象 <code>'.esc_html(site_domain()).'</code> ／ 反映時には Nginx 全体が再読み込みされます。</p>';
+    form('local','status');button('最新の設定を取得');
     if ($state && permitted('local','preview') && $state['binding']===binding($c)) {
         $s=$state['snapshot'];
         $fields=managed_fields($s['text'])+config()['policy'];
@@ -46,7 +47,7 @@ function direct_panel($c) {
         <label>キャッシュ <select name="cache"><option value="keep">現在の領域を維持</option><option value="off">停止</option><option value="on">公開サイトで有効化（既存領域）</option><option value="basic">Basic 認証を毎回確認して有効化</option></select></label>
         <p>Basic 認証モードは転送先の認証が必須です。裏で置換する場合は認証済み利用者が同じ公開HTMLを共有します。利用者ごとに内容が異なるサイトでは有効にしないでください。停止してからプラグインを削除してください。</p>
         <p><input type="hidden" name="pages" value="off"><label><input type="checkbox" name="pages" value="on" '.checked(strpos($s['text'],'# wpctl public pages')!==false,true,false).'> 公開サイトのページを URL ごとに更新する</label></p>
-        <p>外部 PURGE は不要です。下の「公開HTMLを裏で置換する」を有効にすると、通常のHTML取得時に転送先への世代確認が不要になります。反映後に「接続設定」で動作を検証してください。Basic 認証モードでは専用の世代管理を使います。</p>
+        <p>外部 PURGE は不要です。下の「公開HTMLを裏で置換する」を有効にすると、通常のHTML取得時に転送先への世代確認が不要になります。反映後に動作を検証してください。Basic 認証モードでは専用の世代管理を使います。</p>
         <p><input type="hidden" name="assets" value="off"><label><input type="checkbox" name="assets" value="on" '.checked(strpos($s['text'],'# wpctl static')!==false,true,false).'> ログイン中も公開画像・CSS・JavaScript・フォントをキャッシュする</label></p>
         <p><label>公開ファイルの鮮度 <select name="freshness">
         <option value="strict">厳密（毎回照合・障害時は配信元から取得）</option>
@@ -71,16 +72,15 @@ function direct_panel($c) {
         <p>同一サイト内での転送（302） <input aria-label="転送元" name="from" value="'.esc_attr($fields['from']??'').'" placeholder="/old/"> → <input aria-label="転送先" name="to" value="'.esc_attr($fields['to']??'').'" placeholder="/new/"></p></details>';
         if (allowed('local','engineer')) echo '<details><summary>エンジニア設定・原文</summary><p>「エンジニア設定」を選び、サイト内の設定を編集します。転送先サーバーや共有定義の変更は制限されます。</p><textarea class="large-text code" rows="20" name="raw">'.esc_textarea($s['text']).'</textarea></details>';
         button('変更前と変更後を確認');
-        $draft=unseal(get_transient('wpctl_diff_'.get_current_user_id()));
         if ($draft && $draft['rev']===$s['rev'] && permitted('local','apply')) {
             echo '<h4>変更前</h4><pre>'.esc_html($s['text']).'</pre><h4>変更後</h4><pre>'.esc_html($draft['new']).'</pre>';
             form('local','apply');echo '<input type="hidden" name="key" value="'.esc_attr($draft['key']).'">';button('検証して反映');
         }
     }
     if (permitted('local','restore') && (get_option('wpctl_backup') || get_option('wpctl_pending_backup'))) {
-        form('local','restore');echo '<label><input name="confirm" required type="checkbox">前回反映直前の内容に戻す</label>';button('復元する');
+        form('local','restore');echo '<label><input name="confirm" required type="checkbox"> 前回反映直前の内容に戻す</label> ';button('復元する');
     }
-    echo '</div>';
+    echo '</div></details>';
 }
 function binding($c) {return hash('sha256',serialize($c));}
 function protected_text($text) {

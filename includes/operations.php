@@ -23,7 +23,7 @@ function role_scope($site) {
 
 function permissions_panel($site) {
     list($roles,$caps) = role_scope($site);
-    echo '<details><summary>サイト別・機能別の権限</summary><p>設定の原文には接続情報が含まれる場合があります。信頼できる運用担当者だけに付与してください。ユーザー個別の設定は維持します。</p>';
+    echo '<details class="wc-fold"><summary>ロール別の操作権限</summary><div class="wc-fold-body"><p>設定の原文には接続情報が含まれる場合があります。信頼できる運用担当者だけに付与してください。ユーザー個別の設定は維持します。</p>';
     form($site,'permissions');
     echo '<div style="overflow:auto"><table class="widefat striped"><thead><tr><th>機能</th>';
     foreach ($roles as $role) echo '<th>'.esc_html(translate_user_role($role['name'])).'</th>';
@@ -38,7 +38,7 @@ function permissions_panel($site) {
     }
     echo '</tbody></table></div><input type="hidden" name="complete" value="'.esc_attr(role_revision($site,$roles,$caps)).'">';
     button('このサイトの権限を保存');
-    echo '</details>';
+    echo '</div></details>';
 }
 
 function role_revision($site,$roles,$caps) {

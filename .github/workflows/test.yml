@@ -9,6 +9,9 @@ jobs:
       - uses: actions/checkout@v4
       - run: find . -name '*.php' -exec php -l {} \; | tee /tmp/lint; ! grep -E 'Errors parsing|Parse error' /tmp/lint
       - run: sudo apt-get update -qq && sudo apt-get install -y nginx
+      - run: node --check assets/security-preview.js && node --test tests/security-*.cjs
+      - run: php tests/security-mode.php
+      - run: php tests/security-step3-cli.php
       - run: php tests/apache-notice.php
       - run: TEST_NGINX=/usr/sbin/nginx python3 -m unittest discover -s tests
   wordpress:
@@ -44,3 +47,5 @@ jobs:
           wp eval-file "$GITHUB_WORKSPACE/tests/assist.php"
           wp eval-file "$GITHUB_WORKSPACE/tests/crawl.php"
           wp eval-file "$GITHUB_WORKSPACE/tests/speed.php"
+          wp eval-file "$GITHUB_WORKSPACE/tests/security-wordpress.php"
+          wp eval-file "$GITHUB_WORKSPACE/tests/security-step3-wp.php"

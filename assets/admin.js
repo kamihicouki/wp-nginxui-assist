@@ -1,21 +1,44 @@
 document.querySelectorAll('.wpctl .wc-site').forEach(site => {
     const links = [...site.querySelectorAll('nav a')];
     if (!links.length) return;
-    function select(link) {
+    const aliases = {
+        '#wc-local-history': '#wc-local-home',
+        '#wc-local-link': '#wc-local-system',
+        '#wc-local-server': '#wc-local-system',
+        '#wc-local-access': '#wc-local-system'
+    };
+    function resolveTarget() {
+        const section = new URLSearchParams(location.search).get('section');
+        const raw = location.hash || (section ? '#wc-' + section : '');
+        if (!raw && site.querySelector('#wc-local-security iframe.wc-sec-frame')) {
+            return '#wc-local-security';
+        }
+        return aliases[raw] || raw;
+    }
+    function select(link, rawHash) {
         links.forEach(a => {
             const panel = document.getElementById(a.hash.slice(1));
             if (panel) panel.hidden = a !== link;
             if (a === link) a.setAttribute('aria-current', 'page');
             else a.removeAttribute('aria-current');
         });
+        if (rawHash === '#wc-local-history') {
+            const fold = document.getElementById('wc-local-history-fold');
+            if (fold) fold.open = true;
+        }
     }
-    const sync = () => select(links.find(a => a.hash === (location.hash || '#wc-' + new URLSearchParams(location.search).get('section'))) || links[0]);
+    const sync = () => {
+        const section = new URLSearchParams(location.search).get('section');
+        const raw = location.hash || (section ? '#wc-' + section : '');
+        const target = resolveTarget();
+        select(links.find(a => a.hash === target) || links[0], raw);
+    };
     sync();
     window.addEventListener('hashchange', sync);
     links.forEach(a => a.addEventListener('click', e => {
         e.preventDefault();
         history.replaceState(null, '', a.hash);
-        select(a);
+        select(a, a.hash);
     }));
 });
 document.querySelectorAll('.wpctl .wc-help button').forEach(button => {

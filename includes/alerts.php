@@ -40,7 +40,7 @@ add_action('admin_post_wpctl_alerts',function(){
         $d['url']=$url;$d['key']=$key;
     }
     update_option('wpctl_alerts',seal($d),false);
-    wp_safe_redirect(admin_url('admin.php?page=wpctl&alerts=saved'));exit;
+    wp_safe_redirect(admin_url('admin.php?page=wpctl&alerts=saved#wc-local-system'));exit;
 });
 function alert_panel() {
     global $wpdb;
@@ -52,14 +52,17 @@ function alert_panel() {
     }
     if ((int)get_option('wpctl_incomplete')>time()-86400) echo '<p>参照件数が上限に達したページがあります。関連一覧のルールをご確認ください。</p>';
     if (get_option('wpctl_queue_error')) echo '<p>更新の登録に失敗した履歴があります。DBと対象ページを確認してください。</p>';
+    if (manage_roles() && isset($_GET['alerts'])) echo '<div class="notice notice-success is-dismissible"><p>通知設定を保存しました。</p></div>';
+}
+function alert_settings_panel() {
     if (!manage_roles()) return;
     $d=unseal(get_option('wpctl_alerts'));
     $last=get_option('wpctl_last_alert');
-    if (isset($_GET['alerts'])) echo '<p>通知設定を保存しました。</p>';
-    echo '<details><summary>障害通知の設定 ／ メール '.(empty($d['email'])?'未設定':'有効').' ・ Webhook '.(empty($d['url'])?'未設定':'有効').'</summary>';
+    echo '<details class="wc-fold"><summary>障害通知（メール '.(empty($d['email'])?'未設定':'有効').' ・ Webhook '.(empty($d['url'])?'未設定':'有効').'）</summary><div class="wc-fold-body">';
     if ($last) echo '<p>'.esc_html(wp_date('Y-m-d H:i',$last['time']).' メール '.$last['email'].' ／ Webhook '.$last['webhook']).'</p>';
     echo '<p>再試行しても反映できない場合にドメインと対象パスをまとめて通知します。</p><form method="post" action="'.esc_url(admin_url('admin-post.php')).'">';
     wp_nonce_field('wpctl_alerts');
-    echo '<input type="hidden" name="action" value="wpctl_alerts"><label>通知メール <input type="email" name="email" value="'.esc_attr($d['email']??'').'"></label><p>Webhookを変更するときだけ両方入力してください。</p><label>HTTPS URL <input type="url" name="url"></label> <label>署名鍵 <input type="password" autocomplete="new-password" name="secret" minlength="24"></label> <label><input type="checkbox" name="disable">Webhookを解除</label>';
-    button('通知設定を保存');echo '</details>';
+    echo '<input type="hidden" name="action" value="wpctl_alerts"><p><label>通知メール <input type="email" name="email" value="'.esc_attr($d['email']??'').'"></label></p><p>Webhook を変更するときだけ両方入力してください。</p><p><label>HTTPS URL <input type="url" name="url"></label> <label>署名鍵 <input type="password" autocomplete="new-password" name="secret" minlength="24"></label> <label><input type="checkbox" name="disable"> Webhook を解除</label></p>';
+    button('通知設定を保存');
+    echo '</div></details>';
 }

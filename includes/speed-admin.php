@@ -131,22 +131,49 @@ function speed_failures($run='') {
     echo '</form></details>';
 }
 
+function speed_probe_panel() {
+    if (!speed_allowed() || generation_active() || home_url()!=='https://'.site_domain()) return;
+    echo '<h4>キャッシュ診断（圧縮あり・なし）</h4>';
+    speed_form('probe');
+    echo '<label>確認パス <input name="path" required placeholder="/"></label> ';
+    button('圧縮あり・なしを確認');
+}
+
 function speed_panel() {
     if (!speed_allowed()) return;
     $s=speed_config();
     $pause=get_option('wpctl_speed_pause');
     $boost=get_option('wpctl_boost',0)>time();
     $key='wpctl_speed_notice_'.get_current_user_id();
+    echo '<div class="wc-card">';
     if ($msg=get_transient($key)) { echo '<p role="status">'.esc_html($msg).'</p>';delete_transient($key); }
-    echo '<h3>生成速度と進捗 ／ '.($pause?'一時停止中':($boost?'集中生成中':'通常運転')).'</h3>';
-    echo '<div class="wc-stats" id="wpctl-progress" data-nonce="'.esc_attr(wp_create_nonce('wpctl_progress')).'">';
-    foreach (speed_progress() as $key=>$value) echo '<div>'.esc_html($key).'<br><strong data-counter="'.esc_attr($key).'">'.esc_html($value).'</strong></div>';
-    echo '</div><p role="status" hidden>進捗を取得できません。次回自動で再試行します。</p><p>通常予約と巡回には同じURLが含まれます。推定時間は直近の速度に基づく目安です。</p>';
+    echo '<h3>生成速度と進捗 <span class="wc-state'.($pause?' is-muted':($boost?' is-ok':'')).'">'.($pause?'一時停止中':($boost?'集中生成中':'通常運転')).'</span></h3>';
+    $progress=speed_progress();
+    $primary_keys=['残りURL','巡回待ち','失敗','推定残り分'];
+    $detail_items=array_diff_key($progress,array_flip($primary_keys));
+    echo '<div id="wpctl-progress" data-nonce="'.esc_attr(wp_create_nonce('wpctl_progress')).'">';
+    echo '<div class="wc-stats">';
+    foreach ($primary_keys as $key) {
+        if (!array_key_exists($key,$progress)) continue;
+        echo '<div><span>'.esc_html($key).'</span><strong data-counter="'.esc_attr($key).'">'.esc_html($progress[$key]).'</strong></div>';
+    }
+    echo '</div>';
+    // 詳細指標も同じコンテナ内に保持し、進捗ポーリングの全 counter 更新と直後 status の隣接関係を維持する。
+    if ($detail_items) {
+        echo '<details class="wc-fold wc-sub-fold"><summary>詳細指標を表示（'.count($detail_items).'項目）</summary><div class="wc-stats">';
+        foreach ($detail_items as $key=>$value) {
+            echo '<div><span>'.esc_html($key).'</span><strong data-counter="'.esc_attr($key).'">'.esc_html($value).'</strong></div>';
+        }
+        echo '</div></details>';
+    }
+    echo '</div><p role="status" hidden>進捗を取得できません。次回自動で再試行します。</p>';
+    echo '<div class="wc-inline-actions">';
     foreach ([$pause?'resume':'pause'=>$pause?'再開':'一時停止',$boost?'normal':'boost'=>$boost?'集中生成を終了':'集中生成（最大1時間）'] as $op=>$label) {
         speed_form($op);button($label);
     }
-    echo '<details><summary>速度・優先順位・デプロイ設定</summary>';
-    echo '<p>公開HTTPSの再生成で並列処理します。応答遅延やエラーで自動減速し、連続時は60秒休止します。既存の予約時刻は維持します。</p>';
+    echo '</div>';
+    echo '<details class="wc-fold"><summary>速度・優先順位・デプロイ設定</summary><div class="wc-fold-body">';
+    echo '<p>公開 HTTPS の再生成で並列処理します。遅延やエラーで自動減速し、連続時は60秒休止します。</p>';
     speed_form('save');
     $modes=['eco'=>'省負荷 1並列・12件/分','normal'=>'標準 2並列・60件/分','fast'=>'高速 4並列・120件/分','custom'=>'詳細設定'];
     foreach (['mode'=>'通常','night'=>'指定時間帯','deploy'=>'デプロイ後の生成'] as $key=>$label) {
@@ -161,13 +188,9 @@ function speed_panel() {
     echo '<label>優先パス（1行1件、最大50件）<br><textarea rows="4" name="priority">'.esc_textarea(implode("\n",$s['priority'])).'</textarea></label>';
     echo '<p><label><input type="checkbox" name="alerts" value="1" '.checked($s['alerts'],1,false).'> 5分超の遅延と巡回失敗も既存の通知先に送信</label></p>';
     button('生成設定を保存');
-    echo '</details>';
+    echo '</div></details>';
     speed_failures();
     $state=crawl_state();
     if (isset($state['run'])) speed_failures($state['run']);
-    if (!generation_active() && home_url()==='https://'.site_domain()) {
-        speed_form('probe');
-        echo '<label>キャッシュ診断 <input name="path" required placeholder="/"></label> ';
-        button('圧縮あり・なしを確認');
-    }
+    echo '</div>';
 }

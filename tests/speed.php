@@ -76,6 +76,20 @@ WPCTL\speed_retry(hash('sha256','/fail/'),'',$wpdb->get_var("SELECT generation F
 speed_assert($wpdb->get_var("SELECT attempts FROM $table WHERE path='/fail/'")==='0','retry only selected');
 ob_start();WPCTL\speed_panel();$html=ob_get_clean();
 speed_assert(strpos($html,'wpctl-progress')!==false,'admin');
+$parts=explode('<p role="status" hidden>',$html,2);
+speed_assert(count($parts)===2 && substr($parts[0],-6)==='</div>','progress adjacent status');
+$start=strpos($parts[0],'<div id="wpctl-progress"');
+speed_assert($start!==false,'progress container');
+$progress_html=substr($parts[0],$start);
+$fold_pos=strpos($progress_html,'<details class="wc-fold wc-sub-fold"><summary>詳細指標を表示（7項目）</summary>');
+speed_assert($fold_pos!==false,'detail fold summary');
+$primary_html=substr($progress_html,0,$fold_pos);
+$detail_html=substr($progress_html,$fold_pos);
+foreach (['残りURL','巡回待ち','失敗','推定残り分'] as $k)
+    speed_assert(strpos($primary_html,'data-counter="'.$k.'"')!==false,'primary counter '.$k);
+foreach (['重複','通常予約','予約時刻前','再試行','直近1分の確認','並列上限','自動停止残り秒'] as $k)
+    speed_assert(strpos($detail_html,'data-counter="'.$k.'"')!==false,'detail counter '.$k);
+speed_assert(preg_match_all('/data-counter="/',$progress_html)===11,'all 11 counters');
 update_option('wpctl_direct',WPCTL\seal(['public_pages'=>true,'domain'=>WPCTL\site_domain()]),false);
 $wpdb->query("TRUNCATE TABLE $table");
 delete_option('wpctl_health');
