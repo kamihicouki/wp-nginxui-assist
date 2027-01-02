@@ -101,7 +101,7 @@ function background_notice() {
     $issue=apache_rule_issue(ABSPATH.'.htaccess');
     if (!$issue) return;
     echo '<div class="notice notice-warning"><p><strong>WP Nginx UI Assist</strong> '.
-        esc_html($issue).' バックグラウンド生成に失敗する可能性があります。Nginx UI の「接続設定」で認証設定を照合し、デプロイ元を修正してください。</p></div>';
+        esc_html($issue).' バックグラウンド生成に失敗する可能性があります。「接続・システム」で認証設定を照合し、デプロイ元を修正してください。</p></div>';
 }
 add_action('admin_notices',__NAMESPACE__.'\\background_notice');
 

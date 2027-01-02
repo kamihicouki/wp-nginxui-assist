@@ -136,3 +136,23 @@ WPCTL\screen();
 $editor_ui=ob_get_clean();
 remove_filter('user_has_cap',$hideAdmin);
 check_ctl(strpos($editor_ui,'id="wc-local-security"')===false && strpos($editor_ui,'id="wc-local-rules"')!==false,'non-admin hides security tab');
+
+// 役割別バッジ表記・最終確認時点の補足・接続・システム誘導文言を確認する。
+check_ctl(strpos($ui,'キャッシュ接続: 連携済み')!==false && strpos($ui,'セキュリティ: 診断ドライラン')!==false,'role-specific header badges');
+check_ctl(strpos($ui,'>接続: ')===false && strpos($ui,'>保護: ')===false,'legacy header badge labels removed');
+remove_filter('wpctl_direct_purge','__return_true');
+delete_option('wpctl_direct');
+ob_start(); WPCTL\workspace_header('local',['purge','connect','status']); $unlinked_header=ob_get_clean();
+check_ctl(strpos($unlinked_header,'キャッシュ接続: 未接続')!==false,'disconnected header badge');
+update_option('wpctl_direct',WPCTL\seal(['domain'=>WPCTL\site_domain(),'name'=>'example.conf','checked'=>time(),'diagnosis'=>'テスト判定']),false);
+ob_start(); WPCTL\workspace_header('local',['purge','connect','status']); $partial_header=ob_get_clean();
+check_ctl(strpos($partial_header,'キャッシュ接続: 個別更新未設定')!==false,'partial connection header badge');
+ob_start(); WPCTL\connection_panel(); $conn_html=ob_get_clean();
+check_ctl(strpos($conn_html,'（最終確認時点の判定）')!==false,'diagnosis timestamp note');
+update_option('wpctl_direct',WPCTL\seal(['domain'=>WPCTL\site_domain(),'generation'=>true,'background'=>true,'name'=>'example.conf','checked'=>time(),'diagnosis'=>'テスト判定']),false);
+if (WPCTL\apache_rule_issue(ABSPATH.'.htaccess')) {
+    ob_start(); WPCTL\background_notice(); $notice_html=ob_get_clean();
+    check_ctl(strpos($notice_html,'「接続・システム」で認証設定を照合し')!==false && strpos($notice_html,'Nginx UI の「接続設定」')===false,'background notice wording');
+}
+delete_option('wpctl_direct');
+add_filter('wpctl_direct_purge','__return_true');

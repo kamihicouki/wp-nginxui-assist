@@ -148,8 +148,24 @@ function speed_panel() {
     echo '<div class="wc-card">';
     if ($msg=get_transient($key)) { echo '<p role="status">'.esc_html($msg).'</p>';delete_transient($key); }
     echo '<h3>生成速度と進捗 <span class="wc-state'.($pause?' is-muted':($boost?' is-ok':'')).'">'.($pause?'一時停止中':($boost?'集中生成中':'通常運転')).'</span></h3>';
-    echo '<div class="wc-stats" id="wpctl-progress" data-nonce="'.esc_attr(wp_create_nonce('wpctl_progress')).'">';
-    foreach (speed_progress() as $key=>$value) echo '<div><span>'.esc_html($key).'</span><strong data-counter="'.esc_attr($key).'">'.esc_html($value).'</strong></div>';
+    $progress=speed_progress();
+    $primary_keys=['残りURL','巡回待ち','失敗','推定残り分'];
+    $detail_items=array_diff_key($progress,array_flip($primary_keys));
+    echo '<div id="wpctl-progress" data-nonce="'.esc_attr(wp_create_nonce('wpctl_progress')).'">';
+    echo '<div class="wc-stats">';
+    foreach ($primary_keys as $key) {
+        if (!array_key_exists($key,$progress)) continue;
+        echo '<div><span>'.esc_html($key).'</span><strong data-counter="'.esc_attr($key).'">'.esc_html($progress[$key]).'</strong></div>';
+    }
+    echo '</div>';
+    // 詳細指標も同じコンテナ内に保持し、進捗ポーリングの全 counter 更新と直後 status の隣接関係を維持する。
+    if ($detail_items) {
+        echo '<details class="wc-fold wc-sub-fold"><summary>詳細指標を表示（'.count($detail_items).'項目）</summary><div class="wc-stats">';
+        foreach ($detail_items as $key=>$value) {
+            echo '<div><span>'.esc_html($key).'</span><strong data-counter="'.esc_attr($key).'">'.esc_html($value).'</strong></div>';
+        }
+        echo '</div></details>';
+    }
     echo '</div><p role="status" hidden>進捗を取得できません。次回自動で再試行します。</p>';
     echo '<div class="wc-inline-actions">';
     foreach ([$pause?'resume':'pause'=>$pause?'再開':'一時停止',$boost?'normal':'boost'=>$boost?'集中生成を終了':'集中生成（最大1時間）'] as $op=>$label) {

@@ -31,7 +31,7 @@
 .wpctl h3:first-child{margin-top:0}
 .wpctl h4{font-size:14px;margin:18px 0 8px;color:#273849}
 .wpctl h4:first-child{margin-top:0}
-.wpctl p{line-height:1.7;max-width:76ch;margin:8px 0}
+.wpctl p{line-height:1.7;max-width:82ch;margin:8px 0;line-break:strict;overflow-wrap:anywhere}
 .wpctl form{margin:10px 0}
 .wpctl summary{cursor:pointer;font-weight:600;padding:10px 0}
 .wpctl details{border-top:1px solid #dce1e7;margin-top:14px}
@@ -40,6 +40,10 @@
 .wpctl details.wc-fold[open]>summary{border-bottom:1px solid #e3e8ee;margin-bottom:12px}
 .wpctl details.wc-fold>.wc-fold-body{padding-bottom:14px}
 .wpctl .wc-card details.wc-fold{background:#fafcfd;border-color:#e1e7ee}
+.wpctl details.wc-fold.wc-sub-fold{margin:8px 0 14px;padding:0 14px}
+.wpctl details.wc-fold.wc-sub-fold>summary{padding:9px 0;font-size:13px;font-weight:600}
+.wpctl details.wc-fold.wc-sub-fold[open]>summary{margin-bottom:10px}
+.wpctl details.wc-fold.wc-sub-fold>.wc-stats{margin:0 0 12px}
 .wpctl pre{overflow:auto;background:#f3f6f9;padding:14px;border-radius:6px}
 .wpctl input,.wpctl select,.wpctl .button{margin:3px 4px 3px 0;vertical-align:middle}
 .wpctl .button.button-primary{background:var(--accent);border-color:var(--accent);color:white}

@@ -127,7 +127,7 @@ function connection_panel() {
     $c=saved_connection();
     echo '<div class="wc-card"><h3>Nginx UI 接続</h3><p>対象サイト <strong>'.esc_html(site_domain()).'</strong></p>';
     if ($c) {
-        echo '<p>設定先 <code>'.esc_html($c['name']).'</code> ／ 最終確認 '.esc_html(wp_date('Y-m-d H:i',$c['checked'])).'</p><p>'.esc_html($c['diagnosis']).'</p>';
+        echo '<p>設定先 <code>'.esc_html($c['name']).'</code> ／ 最終確認 '.esc_html(wp_date('Y-m-d H:i',$c['checked'])).'</p><p>'.esc_html($c['diagnosis']).' <span class="wc-note">（最終確認時点の判定）</span></p>';
         form('local','connect');echo '<input type="hidden" name="recheck" value="1">';button('接続を再確認');
     } elseif (get_option('wpctl_direct')) {
         echo '<p class="wc-danger">接続情報を復号できません。再登録してください。</p>';
