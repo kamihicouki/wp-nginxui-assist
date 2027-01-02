@@ -28,6 +28,7 @@ require_once __DIR__.'/includes/connection.php';
 require_once __DIR__.'/includes/guidance.php';
 require_once __DIR__.'/includes/admin.php';
 require_once __DIR__.'/includes/workspace.php';
+require_once __DIR__.'/includes/security-admin.php';
 require_once __DIR__.'/includes/operations.php';
 
 require_once __DIR__.'/includes/generation.php';

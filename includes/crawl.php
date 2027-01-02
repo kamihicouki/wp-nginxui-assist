@@ -358,35 +358,39 @@ function crawl_panel() {
     if (!current_user_can('manage_options')) return;
     $s=crawl_status();
     $labels=['idle'=>'未実行','running'=>'巡回中','paused'=>'一時停止','done'=>'完了','cancelled'=>'中止'];
-    echo '<h3>サイト全体のウォームアップ</h3><p>'.esc_html($labels[$s['state']]).'　';
+    echo '<div class="wc-card"><h3>サイト全体のウォームアップ <span class="wc-state'.($s['state']==='running'?' is-ok':'').'">'.esc_html($labels[$s['state']]).'</span></h3>';
     if (isset($s['run'])) {
-        echo '検出 '.(int)$s['total'].' 件　';
+        echo '<p>検出 '.(int)$s['total'].' 件 ／ ';
+        $parts=[];
         foreach (['waiting'=>'待機','hit'=>'既存 HIT','generated'=>'生成確認','excluded'=>'除外','failed'=>'失敗'] as $k=>$label)
-            echo esc_html($label).' '.(int)($s['counts'][$k]??0).'　';
-        echo esc_html($s['scan']['error']??'');
+            $parts[]=$label.' '.(int)($s['counts'][$k]??0);
+        echo esc_html(implode(' ・ ',$parts));
+        if (!empty($s['scan']['error'])) echo ' ／ '.esc_html($s['scan']['error']);
+        echo '</p>';
     }
-    echo '</p>';
     $commands=['running'=>['pause'=>'一時停止','cancel'=>'中止'],'paused'=>['resume'=>'再開','cancel'=>'中止']];
     if (isset($commands[$s['state']])) {
+        echo '<div class="wc-inline-actions">';
         foreach ($commands[$s['state']] as $command=>$label) {
             form('local','crawl');
             echo '<input type="hidden" name="command" value="'.$command.'"><input type="hidden" name="run" value="'.esc_attr($s['run']).'">';
             button($label);
         }
-        echo '<p>処理中のページが終わると停止します。最新の件数は画面を再読み込みして確認できます。</p>';
+        echo '</div><p>処理中のページが終わると停止します。</p>';
     } elseif (!refresh_active() || !config()['warm'] || (generation_active() && !background_active())) {
-        echo '<p>事前生成と公開HTMLの裏での置換を有効にしてください。Basic 認証ではバックグラウンド生成も必要です。</p>';
+        echo '<p>事前生成と公開 HTML の裏での置換を有効にしてください。Basic 認証ではバックグラウンド生成も必要です。</p>';
     } else {
         form('local','crawl');
         echo '<input type="hidden" name="command" value="start">
-        <p>全削除後はそのまま開始してください。編集したページを優先し、画面を閉じても巡回を続けます。</p>
-        <label>対象 <select name="scope"><option value="all">公開ページと一覧</option>
+        <p><label>対象 <select name="scope"><option value="all">公開ページと一覧</option>
         <option value="popular">アクセス上位100件まで</option><option value="sitemap">標準サイトマップの投稿・分類</option>
         <option value="paths">指定したパスのみ</option></select></label>
-        <label>指定パス（最大500件）<textarea name="paths" placeholder="/news/"></textarea></label>
-        <p><label><input type="checkbox" name="mode" value="force"> HIT も置換する（高負荷）</label></p>';
+        <label><input type="checkbox" name="mode" value="force"> HIT も置換する（高負荷）</label></p>
+        <details class="wc-fold"><summary>対象パスの手動指定（最大500件）</summary><div class="wc-fold-body">
+        <textarea name="paths" rows="3" class="large-text" placeholder="/news/"></textarea></div></details>';
         button('巡回を開始');
     }
+    echo '</div>';
 }
 
 // 公開サイトが明示的に指定したアクセス集計だけを使う。ログイン・Basic 認証は対象外。
@@ -416,15 +420,14 @@ function crawl_views_panel() {
     if (!current_user_can('manage_options') || !permitted('local','apply')) return;
     $lines=[];
     foreach (get_option('wpctl_page_views',[]) as $path=>$count) $lines[]=$path.' '.$count;
-    echo '<details><summary>アクセス上位と保存期間</summary>';
+    echo '<h4>アクセス上位と保存期間</h4>';
     form('local','traffic');
     echo '<p>直近24時間のパスと閲覧数を1行ずつ入力（最大500件）。上位100件を先に巡回します。集計は保存から24時間有効です。</p>
-        <textarea name="views" rows="4" placeholder="/news/ 150">'.esc_textarea(implode("\n",$lines)).'</textarea>
+        <textarea name="views" rows="4" class="large-text" placeholder="/news/ 150">'.esc_textarea(implode("\n",$lines)).'</textarea>
         <p><label><input type="checkbox" name="adaptive" value="1" '.checked(get_option('wpctl_adaptive'),true,false).'>
-        上位の公開HTMLの共有キャッシュ期間を調整</label><br>
-        100回以上は30分、1,000回以上は60分。それ以外は変更しません。次の生成時から Nginx 内部の保存期間を指定します。個人向けページのパスは含めないでください。</p>';
+        上位の公開 HTML の共有キャッシュ期間を調整</label><br>
+        100回以上は30分、1,000回以上は60分。個人向けページのパスは含めないでください。</p>';
     button('アクセス集計を保存');
-    echo '</details>';
 }
 
 function crawl_ttl($count) {

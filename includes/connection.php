@@ -124,39 +124,44 @@ function connect_site($data) {
     return '読み取り成功。設定先は '.$s['name'].' です。書き込みは反映時に確認します。';
 }
 function connection_panel() {
-    panel('local','link');
     $c=saved_connection();
-    echo '<h3>接続設定</h3><p>対象サイト <strong>'.esc_html(site_domain()).'</strong> ／ ドメインが一致する有効なサイトを自動選択します。</p>';
+    echo '<div class="wc-card"><h3>Nginx UI 接続</h3><p>対象サイト <strong>'.esc_html(site_domain()).'</strong></p>';
     if ($c) {
-        echo '<p>設定先 '.esc_html($c['name']).' ／ '.esc_html(wp_date('Y-m-d H:i',$c['checked'])).'</p><p>'.esc_html($c['diagnosis']).'</p>';
+        echo '<p>設定先 <code>'.esc_html($c['name']).'</code> ／ 最終確認 '.esc_html(wp_date('Y-m-d H:i',$c['checked'])).'</p><p>'.esc_html($c['diagnosis']).'</p>';
         form('local','connect');echo '<input type="hidden" name="recheck" value="1">';button('接続を再確認');
-    } elseif (get_option('wpctl_direct')) echo '<p>接続情報を復号できません。再登録してください。</p>';
+    } elseif (get_option('wpctl_direct')) {
+        echo '<p class="wc-danger">接続情報を復号できません。再登録してください。</p>';
+    }
+    if ($c) echo '<details class="wc-fold"><summary>接続先の変更・解除</summary><div class="wc-fold-body">';
     form('local','connect');
     echo '<p><label>Nginx UI の URL<br><input class="regular-text" type="url" name="ui" required placeholder="https://nginx.example.org" value="'.esc_attr($c['ui']??'').'"></label></p>
     <p><label>アクセストークン<br><input type="password" class="regular-text" required name="token" autocomplete="new-password"></label></p>
-    <p>管理 API 書き込み権限は共用サーバーの他サイトにも及びます。専用トークンを発行してください。保存後は再表示しません。接続変更前に自動更新を停止し、待機処理を完了してください。</p>';
+    <p>管理 API 書き込み権限は共用サーバーの他サイトにも及びます。専用トークンを発行してください。保存後は再表示しません。</p>';
     button('接続を確認して保存');
     if ($c) {
+        form('local','connect');echo '<input type="hidden" name="disconnect" value="1"><label><input type="checkbox" name="confirm" required> 保存したトークンを削除</label> ';button('接続を解除');
+        echo '</div></details>';
         if (allowed('local','purge') && permitted('local','status')) {
+            echo '<details class="wc-fold"><summary>キャッシュ動作の検証・バックグラウンド生成</summary><div class="wc-fold-body">';
             if (!generation_active()) {
-                echo '<h3>公開サイトの個別更新</h3><p>サーバー管理で URL ごとの更新を反映後、公開ページを1件指定します。旧キャッシュを無効にし、新しい内容を取得して共有できるか確認します。</p>';
+                echo '<h4>公開サイトの個別更新</h4><p>Nginx サイト設定で URL ごとの更新を反映後、公開ページを1件指定して動作確認します。</p>';
                 form('local','connect');
-                echo '<input type="hidden" name="verify_pages" value="1"><label>検証パス <input name="path" required value="/"></label><label><input type="checkbox" name="confirm" required>このページの更新を許可する</label>';
+                echo '<input type="hidden" name="verify_pages" value="1"><label>検証パス <input name="path" required value="/"></label> <label><input type="checkbox" name="confirm" required> このページの更新を許可する</label> ';
                 button('個別更新を検証して有効化');
             }
             if (generation_active()) background_panel();
-            echo '<h3>Basic 認証サイトのキャッシュ検証</h3><p>このブラウザで公開ページを読み込みます。WordPress の Cookie は転送先に送りません。Basic 認証情報は保存しません。</p>
-                <label>確認する公開パス <input id="wpctl-path" required value="/"></label>
+            echo '<h4>Basic 認証サイトのキャッシュ検証</h4><p>このブラウザで公開ページを読み込みます。WordPress の Cookie や Basic 認証情報は保存・転送しません。</p>
+                <p><label>確認する公開パス <input id="wpctl-path" required value="/"></label>
                 <button type="button" id="wpctl-verify" class="button">認証と再生成を検証</button>
-                <button type="button" id="wpctl-read" class="button">配信状態を確認</button>
+                <button type="button" id="wpctl-read" class="button">配信状態を確認</button></p>
                 <p role="status" id="wpctl-report"></p>';
-            echo '<details><summary>既存の PURGE 機能を検証する</summary><p>認証付き PURGE、X-WPCTL-Purge と X-WPCTL-Cache または X-Cache に対応したサイト専用です。検証用の公開ページ1件を削除・再生成します。管理トークンは使用できません。</p>';
+            echo '<h4>既存の PURGE 機能を検証</h4><p>認証付き PURGE に対応したサイト専用です。管理トークンは使用できません。</p>';
             form('local','connect');
-            echo '<input type="hidden" name="verify_purge" value="1"><label>検証パス <input name="path" required placeholder="/test/"></label> <label>パージ専用鍵 <input type="password" autocomplete="new-password" name="purge_key" required></label><p><label><input type="checkbox" name="confirm" required>対象ページの削除と再生成を許可する</label></p>';
+            echo '<input type="hidden" name="verify_purge" value="1"><label>検証パス <input name="path" required placeholder="/test/"></label> <label>パージ専用鍵 <input type="password" autocomplete="new-password" name="purge_key" required></label> <label><input type="checkbox" name="confirm" required> 削除と再生成を許可</label> ';
             button('動作を検証して保存');
-            echo '</details>';
+            echo '</div></details>';
         }
-        form('local','connect');echo '<input type="hidden" name="disconnect"  value="1"><label><input type="checkbox" name="confirm" required>保存したトークンを削除</label>';button('接続を解除');
     }
+    echo '<p class="wc-note">※ セキュリティ用の読み取り限定接続は通常のキャッシュ接続情報とは分離して管理します（本番誤用防止）。</p>';
     echo '</div>';
 }

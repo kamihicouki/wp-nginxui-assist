@@ -116,3 +116,23 @@ WPCTL\enqueue(['/priority/'=>['priority'=>900,'action'=>'now']],1);
 WPCTL\enqueue(['/priority/'=>['priority'=>5,'action'=>'purge']]);
 $queued=$wpdb->get_row("SELECT * FROM {$wpdb->prefix}wpctl_jobs WHERE path='/priority/'");
 check_ctl((int)$queued->priority===900 && $queued->phase==='purge' && !$queued->owner,'priority retained without permissions or stale warm');
+
+// 4カテゴリ統合 UI の構成と権限フィルタ、旧タブ ID の非残存を確認する。
+$_SERVER['REQUEST_METHOD']='GET';
+$_POST=[];
+ob_start();
+WPCTL\screen();
+$ui=ob_get_clean();
+foreach (['id="wc-local-home"','id="wc-local-security"','id="wc-local-rules"','id="wc-local-system"'] as $panel_id)
+    check_ctl(strpos($ui,$panel_id)!==false,'category panel '.$panel_id);
+foreach (['id="wc-local-link"','id="wc-local-server"','id="wc-local-access"','id="wc-local-history"'] as $legacy_id)
+    check_ctl(strpos($ui,$legacy_id)===false,'legacy panel removed '.$legacy_id);
+check_ctl(strpos($ui,'href="#wc-local-system"')!==false && strpos($ui,'セキュリティ診断パネルを開く')!==false,'security tab launch form');
+
+$hideAdmin=static function($caps){ unset($caps['manage_options']); return $caps; };
+add_filter('user_has_cap',$hideAdmin);
+ob_start();
+WPCTL\screen();
+$editor_ui=ob_get_clean();
+remove_filter('user_has_cap',$hideAdmin);
+check_ctl(strpos($editor_ui,'id="wc-local-security"')===false && strpos($editor_ui,'id="wc-local-rules"')!==false,'non-admin hides security tab');

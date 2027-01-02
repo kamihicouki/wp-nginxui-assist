@@ -40,15 +40,16 @@
     <div id="review" hidden>
       <div id="findings"></div>
       <details><summary id="changes-title">差分</summary><ol id="changes"></ol></details>
-      <h3>反映前に必要な確認</h3>
-      <ul>
-        <li>対象と関連ファイルの版を再取得し、同じ Nginx・モジュールの隔離構成で全体を検査。</li>
-        <li>別回線から公開ページ、管理者の再ログイン、管理用 POST、フォーム、REST と連携先を確認。</li>
-        <li>他サイトとキャッシュへの影響、復元元の版、独立監視による期限切れ時の復帰を確認。</li>
-      </ul>
+      <details><summary>反映前の確認項目と制約</summary>
+        <ul>
+          <li>対象と関連ファイルの版を再取得し、同じ Nginx・モジュールの隔離構成で全体を検査。</li>
+          <li>別回線から公開ページ、管理者の再ログイン、管理用 POST、フォーム、REST と連携先を確認。</li>
+          <li>他サイトとキャッシュへの影響、復元元の版、独立監視による期限切れ時の復帰を確認。</li>
+        </ul>
+        <p class="foot">限定した静的検査です。実際の構文試験や到達確認は未実施です。未展開の include、正規表現、変数、別ファイルの継承は個別に確認してください。</p>
+      </details>
       <button id="to-recovery">復旧の流れを見る</button>
     </div>
-    <p class="foot">限定した静的検査です。実際の構文試験や到達確認は未実施です。未展開の include、正規表現、変数、別ファイルの継承は個別に確認してください。</p>
   </section>
   <section id="recovery" hidden>
     <h2>仮適用から確定までの模擬記録</h2>

@@ -36,25 +36,38 @@ function rule_review($old,$new) {
     foreach ($new['rules'] as $r) echo '<p>'.esc_html(rule_title($r).' ／ '.($new['warm']?actions()[$r['action']]:'削除のみ').' ／ 優先度 '.$r['priority']).'</p>';
     echo '<details><summary>設定の変更前と変更後を比較</summary><pre>'.esc_html(pretty($old)."\n→\n".pretty($new)).'</pre></details></div>';
 }
+function rule_test_panel($site) {
+    echo '<details class="wc-fold"><summary>更新対象の試算（投稿 ID で確認）</summary><div class="wc-fold-body">';
+    echo '<p>投稿 ID を指定すると、対象ページと処理内容を確認できます。試算ではキャッシュを変更しません。</p>';
+    form($site,'test');
+    echo '<label>投稿 ID <input type="number" name="post_id" min="1" required></label> <label>操作 <select name="event">';
+    foreach(events() as $event) echo '<option value="'.esc_attr($event).'">'.esc_html(event_label($event)).'</option>';
+    echo '</select></label> ';
+    button('対象を試算');
+    echo '</div></details>';
+}
 function editor($site) {
     $c=config();
     form($site,'draft');
-    echo '<div class="wc-guide"><input type="hidden" name="mode_present" value="1"><label><input type="checkbox" name="automatic" '.checked(true,$c['automatic']??true,false).'> おまかせで関連ページも更新</label><p>管理画面や REST API の保存後に順次反映します。完了までは旧版が表示される場合があります。オフにすると下のルールだけを使います。</p></div>';
-    echo '<h3>アドバンスド</h3><p>ここで指定した処理はおまかせより優先します。</p>';
-    foreach (['post'=>'投稿','page'=>'固定ページ'] as $type=>$label) {
-        if (!in_array($type,array_column($c['rules'],'type'),true))
-            echo '<label><input type="checkbox" name="template_'.$type.'"> '.$label.'の保存時にそのページを優先して再生成</label>';
-    }
-    echo '<input type="hidden" name="editor" value="1">';
+    echo '<div class="wc-card"><input type="hidden" name="mode_present" value="1"><input type="hidden" name="editor" value="1">';
+    echo '<div class="wc-toggle-grid">';
     foreach (['enabled'=>['保存時に自動更新','投稿を保存したときに古いキャッシュを削除します。停止すると手動更新のみになります。'],
+              'automatic'=>['おまかせで関連ページも更新','管理画面や REST API の保存後に順次反映します。オフにすると下の指定ルールだけを使います。'],
               'warm'=>['削除後にページを事前生成','最初の訪問者が待たずに済むよう、サーバーにページを取得させます。負荷を抑える場合は停止します。']] as $key=>$v) {
-        echo '<label><input type="checkbox" name="'.$key.'" '.checked(true,$c[$key],false).'>'.$v[0].'</label>';
+        $checked = $key === 'automatic' ? ($c['automatic'] ?? true) : $c[$key];
+        echo '<label><input type="checkbox" name="'.$key.'" '.checked(true,$checked,false).'> '.$v[0].'</label>';
         help_tip($v[0],$v[1]);
     }
+    echo '</div>';
     echo '<p><label>事前生成のタイムアウト <input type="number" class="small-text" name="warm_timeout" min="5" max="60" required value="'.warm_timeout($c).'"> 秒</label>（5〜60秒、標準25秒）';
-    help_tip('事前生成の待ち時間','ページの取得1回ごとの上限です。時間切れで再試行が続く場合は長くしてください。長くすると他のページの生成が遅れる場合があります。キャッシュの保存期間は変わりません。');
-    echo '</p>';
-    echo '<p>変更したいルールを開いてください。同じページが重なったときは優先度の高い方、同じ優先度なら上のルールを使います。</p>';
+    help_tip('事前生成の待ち時間','ページの取得1回ごとの上限です。時間切れで再試行が続く場合は長くしてください。キャッシュの保存期間は変わりません。');
+    echo '</p></div>';
+    echo '<h4>カスタムルール（おまかせより優先）</h4>';
+    foreach (['post'=>'投稿','page'=>'固定ページ'] as $type=>$label) {
+        if (!in_array($type,array_column($c['rules'],'type'),true))
+            echo '<p><label><input type="checkbox" name="template_'.$type.'"> '.$label.'の保存時にそのページを優先して再生成</label></p>';
+    }
+    echo '<p>同じページが重なったときは優先度の高い方、同じ優先度なら上のルールを使います。</p>';
     $count=count($c['rules']);
     if ($count<100) $c['rules'][]=['type'=>'','event'=>'post','targets'=>['self'],'priority'=>50,'action'=>'now'];
     $types=get_post_types(['public'=>true],'objects');

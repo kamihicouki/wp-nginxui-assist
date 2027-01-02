@@ -114,3 +114,40 @@ preview_check(strpos($inner, '<meta http-equiv="Content-Security-Policy" content
 preview_check(strpos($form.$page, $marker) === false && strpos($page, $matches[1]) === false && $reads === 0,
     'no credentials read or echoed and no WordPress nonce in the sandbox');
 preview_check($requests === 0 && preview_state() === $before, 'no HTTP requests or changes to settings, cron or jobs');
+
+// Verify the integrated normal-mode security tab uses the same authorization and sandbox isolation.
+function integrated_open($method, $fields, $expected = 200) {
+    $_SERVER['REQUEST_METHOD'] = $method;
+    $_POST = $fields;
+    $status = 200;
+    ob_start();
+    try {
+        WPCTL\security_authorize_open();
+        if ($expected !== 200) throw new RuntimeException('Denied integrated security request must stop');
+        WPCTL\security_panel('local');
+    } catch (PreviewTestDie $e) {
+        $status = $e->getCode();
+    } finally {
+        $html = ob_get_clean();
+    }
+    if ($status !== $expected || ($status !== 200 && $html !== '')) throw new RuntimeException('Unexpected integrated security response');
+    return $html;
+}
+$tab_form = integrated_open('GET', []);
+preview_check(strpos($tab_form, 'id="wc-local-security"') !== false &&
+    strpos($tab_form, '<iframe') === false &&
+    preg_match('/name="wpctl_security_nonce"\s+value="([^"]+)"/', $tab_form, $tab_matches) &&
+    wp_verify_nonce($tab_matches[1], 'wpctl_security_open'), 'integrated security tab GET returns nonce form');
+$tab_valid = ['wpctl_security_nonce' => $tab_matches[1], 'token' => $marker];
+add_filter('user_has_cap', $withoutAdmin);
+integrated_open('POST', $tab_valid, 403);
+remove_filter('user_has_cap', $withoutAdmin);
+integrated_open('POST', [], 403);
+integrated_open('POST', ['wpctl_security_nonce' => 'invalid'], 403);
+$tab_page = integrated_open('POST', $tab_valid);
+preview_check(substr_count($tab_page, '<iframe ') === 1 &&
+    strpos($tab_page, 'sandbox="allow-scripts"') !== false &&
+    strpos($tab_page, 'class="wc-sec-frame"') !== false &&
+    strpos($tab_form.$tab_page, $marker) === false &&
+    $reads === 0 && $requests === 0 && preview_state() === $before,
+    'integrated security tab POST isolates sandbox with zero network/reads/state changes');
