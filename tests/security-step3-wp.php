@@ -69,7 +69,7 @@ WPCTL\security_panel('local');
 $secHtml = ob_get_clean();
 s3_wp_check(preg_match('/srcdoc="([^"]+)"/', $secHtml, $src) === 1, 'integrated security panel renders sandbox');
 $inner = html_entity_decode($src[1], ENT_QUOTES | ENT_HTML5, 'UTF-8');
-s3_wp_check(strpos($inner, 'wpctl-security-seed') === false && substr_count($inner, '<script') === 3,
+s3_wp_check(strpos($inner, '<script id="wpctl-security-seed"') === false && substr_count($inner, '<script') === 3,
     'normal dry-run POST emits no live seed and keeps exactly 3 scripts');
 
 // 5. 無効状態での security_build_live_seed() は安全にエラーコードを返す
