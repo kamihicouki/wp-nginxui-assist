@@ -64,7 +64,7 @@ function security_panel($id) {
     if ($id !== 'local' || !security_allowed()) return;
     $status = function_exists(__NAMESPACE__.'\\security_read_status')
         ? security_read_status()
-        : ['enabled' => false, 'connected' => false, 'log_adapter' => 'none', 'log_status' => ''];
+        : ['enabled' => false, 'connected' => false, 'log_adapter' => 'none', 'log_status' => 'none', 'log_status_label' => ''];
     $api_label = 'ドライラン（書込無効）';
     $log_label = '手動集計（読取 API 未接続）';
     $watchdog_label = '未接続';
@@ -73,9 +73,11 @@ function security_panel($id) {
             ? '読取限定・接続済（GET のみ／書込無効）'
             : '未接続（開発ガード通過）';
         if (!empty($status['connected'])) {
-            $adapter = $status['log_adapter'] ?? 'none';
-            $log_status = $status['log_status'] ?? '';
-            if (in_array($log_status, ['unknown', 'stale', 'pending', 'error'], true)) {
+            $adapter = (string)($status['log_adapter'] ?? 'none');
+            $log_status = (string)($status['log_status'] ?? 'none');
+            if (function_exists(__NAMESPACE__.'\\security_log_status_label')) {
+                $log_label = security_log_status_label($log_status, $adapter);
+            } elseif (in_array($log_status, ['unknown', 'stale', 'pending', 'error'], true)) {
                 $log_label = '判定保留（遅延・欠測）';
             } elseif ($adapter === 'collector') {
                 $log_label = '匿名集計（コレクタ）';
@@ -109,9 +111,9 @@ function security_panel($id) {
     echo '<div class="wc-card"><h3>セキュリティ診断（ドライラン）</h3>';
     echo '<p>秘密・個人情報を取り除いた単一サイトの設定抜粋や合成集計を使い、ブラウザー内の隔離フレームでリスクを確認します。</p>';
     echo '<ul class="wc-sec-list">'.
-        '<li><strong>変更リスク診断：</strong>対象ホスト・管理経路・継承消失・配置誤りを照合し、値を伏せた差分を表示します。</li>'.
-        '<li><strong>復旧シミュレーション：</strong>監視未接続・確定・期限超過・到達不能・競合の遷移を確認します。</li>'.
-        '<li><strong>通信の集計：</strong>連続する2区間の匿名集計から DoS・認証異常の調査候補を提示します。</li>'.
+        '<li><strong>クイック（フローティングドック）：</strong>初心者向けにコードを隠し、ON/OFF カードと右下のホバー・クリック展開プレビューで影響を確認します。</li>'.
+        '<li><strong>スタンダード（右常駐インスペクター）：</strong>左の設定操作と独立した右固定パネルで、Unified Diff・生成コンフィグ・所見・ログ根拠を閲覧できます。</li>'.
+        '<li><strong>アドバンス（下部ボトムドック）：</strong>直接編集エディタと下部リサイズ可能なワイドドックで、左右比較 Diff・全所見・ログ判定式・Watchdog 契約を確認します。</li>'.
         '</ul>';
     echo '<form method="post" action="'.esc_url(admin_url('admin.php?page=wpctl#wc-local-security')).'">';
     wp_nonce_field('wpctl_security_open', 'wpctl_security_nonce', false);

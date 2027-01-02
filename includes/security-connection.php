@@ -625,6 +625,24 @@ function security_fetch_bundle(array $cfg): array {
 }
 
 /**
+ * log_status コード値を表示用日本語ラベルへ変換する。
+ */
+function security_log_status_label(string $code, string $adapter = 'none'): string {
+    if (in_array($code, ['unknown', 'stale', 'pending', 'error'], true)) {
+        return '判定保留（遅延・欠測）';
+    }
+    if ($code === 'ok') {
+        if ($adapter === 'collector') {
+            return '匿名集計（コレクタ）';
+        }
+        if ($adapter === 'nginxui_api') {
+            return '匿名集計（読取 API）';
+        }
+    }
+    return '手動集計（読取 API 未接続）';
+}
+
+/**
  * UI 表示用ステータス（ガード未通過時は DB を一切参照しない）。
  */
 function security_read_status(): array {
@@ -638,7 +656,8 @@ function security_read_status(): array {
         'connected' => false,
         'corrupt' => false,
         'log_adapter' => 'none',
-        'log_status' => '手動集計（読取 API 未接続）',
+        'log_status' => 'none',
+        'log_status_label' => security_log_status_label('none', 'none'),
         'site_name' => '',
         'short_rev' => '',
         'checked_at' => 0,
@@ -656,9 +675,13 @@ function security_read_status(): array {
     $base['connected'] = true;
     $base['log_adapter'] = isset($c['log_adapter']) && in_array($c['log_adapter'], ['collector', 'nginxui_api', 'none'], true)
         ? $c['log_adapter'] : 'none';
-    $base['log_status'] = $base['log_adapter'] === 'collector'
-        ? '匿名集計（コレクタ）'
-        : ($base['log_adapter'] === 'nginxui_api' ? '匿名集計（読取 API）' : '手動集計（読取 API 未接続）');
+    $raw_log_status = isset($c['log_status']) && is_string($c['log_status']) ? $c['log_status'] : '';
+    if (in_array($raw_log_status, ['none', 'ok', 'unknown', 'stale', 'pending', 'error'], true)) {
+        $base['log_status'] = $raw_log_status;
+    } else {
+        $base['log_status'] = $base['log_adapter'] === 'none' ? 'none' : 'ok';
+    }
+    $base['log_status_label'] = security_log_status_label($base['log_status'], $base['log_adapter']);
     $base['site_name'] = (string)($c['site_name'] ?? '');
     $base['short_rev'] = isset($c['last_rev']) && is_string($c['last_rev']) ? substr($c['last_rev'], 0, 12) : '';
     $base['checked_at'] = (int)($c['checked_at'] ?? 0);
