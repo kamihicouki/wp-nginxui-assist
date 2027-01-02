@@ -127,7 +127,7 @@ foreach (['id="wc-local-home"','id="wc-local-security"','id="wc-local-rules"','i
     check_ctl(strpos($ui,$panel_id)!==false,'category panel '.$panel_id);
 foreach (['id="wc-local-link"','id="wc-local-server"','id="wc-local-access"','id="wc-local-history"'] as $legacy_id)
     check_ctl(strpos($ui,$legacy_id)===false,'legacy panel removed '.$legacy_id);
-check_ctl(strpos($ui,'href="#wc-local-system"')!==false && strpos($ui,'セキュリティ診断パネルを開く')!==false,'security tab launch form');
+check_ctl(strpos($ui,'href="#wc-local-system"')!==false && strpos($ui,'class="wpctl-sec-app is-wp-embedded"')!==false && strpos($ui,'<iframe')===false,'security tab renders inline dashboard without iframe');
 
 $hideAdmin=static function($caps){ unset($caps['manage_options']); return $caps; };
 add_filter('user_has_cap',$hideAdmin);

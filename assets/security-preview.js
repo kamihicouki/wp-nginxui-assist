@@ -4,6 +4,7 @@
     const TEXTAREA_MAX = 65536;
     const DIFF_LINE_LIMIT = 360;
     const byId = id => document.getElementById(id);
+    if (!byId('app')) return;
     const model = window.WPCTLSecurityModel;
     const analysisApi = window.WPCTLSecurityAnalysis;
 
@@ -363,6 +364,7 @@
             const clamped = Math.max(150, Math.min(maxH, Math.round(pxHeight)));
             state.dockHeight = clamped;
             document.documentElement.style.setProperty('--dock-height', clamped + 'px');
+            byId('app').style.setProperty('--dock-height', clamped + 'px');
         }
         document.querySelectorAll('.size-btn').forEach(btn => {
             btn.setAttribute('aria-pressed', String(btn.dataset.dockSize === size));

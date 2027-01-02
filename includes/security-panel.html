@@ -1,13 +1,17 @@
-<main id="app" data-mode="quick" data-layout="floating" data-dock-size="md">
+<main id="app" class="wpctl-sec-app" data-mode="quick" data-layout="floating" data-dock-size="md">
   <header class="top-header">
     <div class="header-main">
       <div class="title-block">
-        <div class="title-row">
+        <div class="title-row sec-embed-hide">
           <span class="brand">WP NGINX UI ASSIST</span>
           <h1>セキュリティ診断</h1>
           <span class="mode">ドライラン専用</span>
         </div>
-        <p class="lede">ブラウザー内で設定と匿名集計を比較します。外部送信・保存・実環境への反映は行いません。</p>
+        <div class="title-row sec-embed-only">
+          <span class="mode">ドライラン専用</span>
+          <span class="lede-inline">ブラウザー内で設定と匿名集計を比較します（外部送信・保存・実反映なし）</span>
+        </div>
+        <p class="lede sec-embed-hide">ブラウザー内で設定と匿名集計を比較します。外部送信・保存・実環境への反映は行いません。</p>
         <div class="header-meta tier-std" id="header-meta-row">
           <span class="meta-chip"><span class="dot dot-ok"></span>API: <strong id="meta-api">接続なし</strong></span>
           <span class="meta-chip"><span class="dot dot-warn"></span>Watchdog: <strong id="meta-watchdog">未接続</strong></span>
@@ -35,7 +39,7 @@
       </div>
     </div>
 
-    <div class="status">
+    <div class="status sec-embed-hide">
       <div>管理 API<strong id="status-api">接続なし</strong></div>
       <div>独立監視<strong id="status-watchdog">未接続</strong></div>
       <div>正常確認済みの版<strong id="status-rev">未取得</strong></div>

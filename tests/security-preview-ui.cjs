@@ -34,8 +34,10 @@ test('ドライラン表記・3モード・3レイアウト・モーダル必須
     assert.ok(panelHtml.includes('ドライラン専用'), 'must keep ドライラン専用 label');
     for (const mode of ['quick', 'standard', 'advanced']) {
         assert.ok(panelHtml.includes(`data-mode="${mode}"`), `missing mode button for ${mode}`);
-        assert.ok(previewCss.includes(`main[data-mode="${mode}"]`), `missing CSS rule for mode ${mode}`);
+        assert.ok(previewCss.includes(`.wpctl-sec-app[data-mode="${mode}"]`), `missing CSS rule for mode ${mode}`);
     }
+    assert.ok(panelHtml.includes('class="wpctl-sec-app"'), 'missing wpctl-sec-app root class');
+    assert.ok(previewCss.includes('.wpctl-sec-app.is-wp-embedded'), 'missing WP embedded style');
     for (const layout of ['floating', 'right', 'bottom']) {
         assert.ok(previewCss.includes(`[data-layout="${layout}"]`), `missing CSS rule for layout ${layout}`);
     }

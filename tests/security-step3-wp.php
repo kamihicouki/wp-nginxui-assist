@@ -61,16 +61,23 @@ $panelHtml = ob_get_clean();
 s3_wp_check(strpos($panelHtml, 'wc-sec-conn-fold') !== false && strpos($panelHtml, '<form') === false && strpos($panelHtml, 'WPCTL_SECURITY_DRY_RUN') !== false,
     'disabled security_connection_panel hides token form and shows dry-run note');
 
-// 4. 通常ドライラン POST（wpctl_security_live 未指定）でシード埋め込みなし・3スクリプト維持
-$_SERVER['REQUEST_METHOD'] = 'POST';
-$_POST = ['wpctl_security_nonce' => wp_create_nonce('wpctl_security_open')];
+// 4. 通常ドライラン表示（wpctl_security_live 未指定）でシード埋め込みなし・直描きダッシュボード表示
+$_SERVER['REQUEST_METHOD'] = 'GET';
+$_POST = [];
 ob_start();
 WPCTL\security_panel('local');
 $secHtml = ob_get_clean();
-s3_wp_check(preg_match('/srcdoc="([^"]+)"/', $secHtml, $src) === 1, 'integrated security panel renders sandbox');
+s3_wp_check(strpos($secHtml, '<iframe') === false &&
+    strpos($secHtml, 'class="wpctl-sec-app is-wp-embedded"') !== false &&
+    strpos($secHtml, '<script id="wpctl-security-seed"') === false,
+    'integrated security panel renders inline dashboard without live seed on normal GET');
+
+// 4b. 隔離 iframe ヘルパー（security_sandbox_html）も引き続き 3 スクリプト構成を維持
+$sandboxHtml = WPCTL\security_sandbox_html(null);
+s3_wp_check(preg_match('/srcdoc="([^"]+)"/', $sandboxHtml, $src) === 1, 'security_sandbox_html renders sandbox');
 $inner = html_entity_decode($src[1], ENT_QUOTES | ENT_HTML5, 'UTF-8');
 s3_wp_check(strpos($inner, '<script id="wpctl-security-seed"') === false && substr_count($inner, '<script') === 3,
-    'normal dry-run POST emits no live seed and keeps exactly 3 scripts');
+    'security_sandbox_html(null) emits no live seed and keeps exactly 3 scripts');
 
 // 5. 無効状態での security_build_live_seed() は安全にエラーコードを返す
 $seed = WPCTL\security_build_live_seed();

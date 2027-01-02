@@ -136,18 +136,19 @@ function integrated_open($method, $fields, $expected = 200) {
 $tab_form = integrated_open('GET', []);
 preview_check(strpos($tab_form, 'id="wc-local-security"') !== false &&
     strpos($tab_form, '<iframe') === false &&
-    preg_match('/name="wpctl_security_nonce"\s+value="([^"]+)"/', $tab_form, $tab_matches) &&
-    wp_verify_nonce($tab_matches[1], 'wpctl_security_open'), 'integrated security tab GET returns nonce form');
-$tab_valid = ['wpctl_security_nonce' => $tab_matches[1], 'token' => $marker];
+    strpos($tab_form, 'class="wpctl-sec-app is-wp-embedded"') !== false &&
+    strpos($tab_form, 'ドライラン専用') !== false &&
+    $reads === 0 && $requests === 0 && preview_state() === $before,
+    'integrated security tab GET renders inline dashboard with zero network/reads/state changes');
+$tab_valid = ['wpctl_security_nonce' => wp_create_nonce('wpctl_security_open'), 'token' => $marker];
 add_filter('user_has_cap', $withoutAdmin);
 integrated_open('POST', $tab_valid, 403);
 remove_filter('user_has_cap', $withoutAdmin);
 integrated_open('POST', [], 403);
 integrated_open('POST', ['wpctl_security_nonce' => 'invalid'], 403);
 $tab_page = integrated_open('POST', $tab_valid);
-preview_check(substr_count($tab_page, '<iframe ') === 1 &&
-    strpos($tab_page, 'sandbox="allow-scripts"') !== false &&
-    strpos($tab_page, 'class="wc-sec-frame"') !== false &&
+preview_check(strpos($tab_page, '<iframe') === false &&
+    strpos($tab_page, 'class="wpctl-sec-app is-wp-embedded"') !== false &&
     strpos($tab_form.$tab_page, $marker) === false &&
     $reads === 0 && $requests === 0 && preview_state() === $before,
-    'integrated security tab POST isolates sandbox with zero network/reads/state changes');
+    'integrated security tab POST stays inline with authorization and zero network/reads/state changes');
