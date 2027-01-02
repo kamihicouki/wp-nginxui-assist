@@ -397,11 +397,11 @@ body.wp-admin.folded .wpctl-sec-app.is-wp-embedded {
 .wpctl-sec-app .controls input,
 .wpctl-sec-app .controls select { display: block; margin-top: 4px; width: 100%; font-weight: 400; }
 .wpctl-sec-app article,
-.wpctl-sec-app .notice,
+.wpctl-sec-app .sec-notice,
 .wpctl-sec-app details { margin: 10px 0; padding: 10px 12px; border-radius: 6px; }
 .wpctl-sec-app article { border-left: 4px solid; }
 .wpctl-sec-app article p { color: #233b4f; margin: 3px 0 0; font-size: .84rem; }
-.wpctl-sec-app .notice { font-weight: 650; font-size: .86rem; box-shadow: none; }
+.wpctl-sec-app .sec-notice { font-weight: 650; font-size: .86rem; box-shadow: none; }
 .wpctl-sec-app .block { background: var(--block-bg); color: var(--block-ink); border-color: #b42334; }
 .wpctl-sec-app .warn { background: var(--warn-bg); color: var(--warn-ink); border-color: #b87300; }
 .wpctl-sec-app .info,

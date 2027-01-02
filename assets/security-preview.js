@@ -148,7 +148,7 @@
 
     const badge = (id, level, text) => {
         const el = byId(id);
-        if (el) el.replaceChildren(item('p', text, 'notice ' + level));
+        if (el) el.replaceChildren(item('p', text, 'sec-notice ' + level));
     };
 
     function sanitizeHost(value) {
@@ -493,10 +493,10 @@
         );
         const nodes = [bar];
         if (ls.length > TEXTAREA_MAX) {
-            nodes.push(item('p', 'この実設定は ' + ls.length.toLocaleString('ja-JP') + ' 文字のため手入力欄の上限（65,536 文字）を超えています。診断時はメモリ上の全文を解析します。', 'notice warn'));
+            nodes.push(item('p', 'この実設定は ' + ls.length.toLocaleString('ja-JP') + ' 文字のため手入力欄の上限（65,536 文字）を超えています。診断時はメモリ上の全文を解析します。', 'sec-notice warn'));
         }
         if (counts.unexpanded > 0) {
-            nodes.push(item('p', '注意: 未展開または拒否された include が ' + counts.unexpanded + ' 件あります（拒否 ' + counts.denied + ' / 循環 ' + counts.cycle + ' / 上限 ' + counts.limit + ' / 不在 ' + counts.missing + '）。', 'notice warn'));
+            nodes.push(item('p', '注意: 未展開または拒否された include が ' + counts.unexpanded + ' 件あります（拒否 ' + counts.denied + ' / 循環 ' + counts.cycle + ' / 上限 ' + counts.limit + ' / 不在 ' + counts.missing + '）。', 'sec-notice warn'));
         }
         if (Array.isArray(ls.includes?.items) && ls.includes.items.length > 0) {
             const det = document.createElement('details');
@@ -1071,7 +1071,7 @@
         propDetails.className = 'dryrun-proposal tier-adv';
         propDetails.append(item('summary', 'limit_req_dry_run on 試算提案（自動適用不可・' + proposalResult.proposals.length + ' 件）'));
         if (proposalResult.blockedReasons.length > 0) {
-            propDetails.append(item('p', '注意・抑止理由: ' + proposalResult.blockedReasons.join(', ') + '（webhook・wp_admin は常に除外）', 'notice warn'));
+            propDetails.append(item('p', '注意・抑止理由: ' + proposalResult.blockedReasons.join(', ') + '（webhook・wp_admin は常に除外）', 'sec-notice warn'));
         }
         if (proposalResult.proposals.length === 0) {
             propDetails.append(item('p', '現時点では試算提案を生成していません。', 'meta-note'));
@@ -1103,7 +1103,7 @@
     function openPreviewModal() {
         const fc = findingCounts();
         const banner = byId('modal-summary-banner');
-        banner.className = 'notice ' + (fc.block > 0 ? 'block' : (fc.warn > 0 ? 'warn' : 'info'));
+        banner.className = 'sec-notice ' + (fc.block > 0 ? 'block' : (fc.warn > 0 ? 'warn' : 'info'));
         banner.textContent = fc.block > 0
             ? ('停止すべき所見が ' + fc.block + ' 件あります。この変更は仮適用もできません。')
             : (fc.warn > 0

@@ -33,10 +33,10 @@ function workspace_assets($hook) {
     wp_enqueue_style('wpctl',$base.'assets/admin.css',[],'0.11.2');
     wp_enqueue_script('wpctl',$base.'assets/admin.js',[],'0.11.2',true);
     if (function_exists(__NAMESPACE__.'\\security_allowed') && security_allowed()) {
-        wp_enqueue_style('wpctl-security-preview',$base.'assets/security-preview.css',['wpctl'],'0.11.2');
-        wp_enqueue_script('wpctl-security-analysis',$base.'assets/security-analysis.js',[],'0.11.2',true);
-        wp_enqueue_script('wpctl-security-model',$base.'assets/security-model.js',[],'0.11.2',true);
-        wp_enqueue_script('wpctl-security-preview',$base.'assets/security-preview.js',['wpctl-security-analysis','wpctl-security-model'],'0.11.2',true);
+        wp_enqueue_style('wpctl-security-preview',$base.'assets/security-preview.css',['wpctl'],'0.11.3');
+        wp_enqueue_script('wpctl-security-analysis',$base.'assets/security-analysis.js',[],'0.11.3',true);
+        wp_enqueue_script('wpctl-security-model',$base.'assets/security-model.js',[],'0.11.3',true);
+        wp_enqueue_script('wpctl-security-preview',$base.'assets/security-preview.js',['wpctl-security-analysis','wpctl-security-model'],'0.11.3',true);
     }
 }
 add_action('admin_enqueue_scripts',__NAMESPACE__.'\\workspace_assets');

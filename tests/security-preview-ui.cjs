@@ -28,6 +28,7 @@ test('サンドボックス5資産に禁止文字列・インライン属性が�
     assert.equal(panelHtml.includes('admin-post.php'), false, 'security-panel.html must not contain admin-post.php');
     assert.equal(/\sstyle\s*=/i.test(panelHtml), false, 'security-panel.html must not contain inline style attributes');
     assert.equal(/\son[a-z]+\s*=/i.test(panelHtml), false, 'security-panel.html must not contain inline event handlers');
+    assert.equal(/\bclass="[^"]*(?<![a-z-])notice(?![a-z-])[^"]*"/i.test(panelHtml), false, 'security-panel.html must not use WP reserved .notice class');
 });
 
 test('ドライラン表記・3モード・3レイアウト・モーダル必須要素が揃っていること', () => {
